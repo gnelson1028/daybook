@@ -23,7 +23,9 @@ data class Settings(
     val overdueOnTop: Boolean = false,
     val fullScreenAlarms: Boolean = true,
     val popupOverApps: Boolean = true,
-    val alarmSound: Boolean = true,
+    /** Name of a [app.daybook.reminders.ReminderSound]. */
+    val reminderSound: String = "CHIME",
+    val showClosedOnToday: Boolean = true,
     val alarmVibrate: Boolean = true,
     val fullScreenPrompted: Boolean = false,
     val aiProvider: AiProvider = AiProvider.CLAUDE,
@@ -50,7 +52,9 @@ class SettingsStore(private val context: Context) {
         val overdueOnTop = booleanPreferencesKey("overdue_top")
         val fullScreen = booleanPreferencesKey("full_screen")
         val popup = booleanPreferencesKey("popup_over_apps")
-        val sound = booleanPreferencesKey("sound")
+        val sound = booleanPreferencesKey("sound") // old on/off switch; false maps to NONE
+        val soundName = stringPreferencesKey("reminder_sound")
+        val showClosed = booleanPreferencesKey("show_closed")
         val vibrate = booleanPreferencesKey("vibrate")
         val fsPrompted = booleanPreferencesKey("fs_prompted")
         val aiProvider = stringPreferencesKey("ai_provider")
@@ -75,7 +79,8 @@ class SettingsStore(private val context: Context) {
         overdueOnTop = this[K.overdueOnTop] ?: false,
         fullScreenAlarms = this[K.fullScreen] ?: true,
         popupOverApps = this[K.popup] ?: true,
-        alarmSound = this[K.sound] ?: true,
+        reminderSound = this[K.soundName] ?: if (this[K.sound] == false) "NONE" else "CHIME",
+        showClosedOnToday = this[K.showClosed] ?: true,
         alarmVibrate = this[K.vibrate] ?: true,
         fullScreenPrompted = this[K.fsPrompted] ?: false,
         aiProvider = this[K.aiProvider]?.let { runCatching { AiProvider.valueOf(it) }.getOrNull() } ?: AiProvider.CLAUDE,
@@ -95,7 +100,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setOverdueOnTop(v: Boolean) = context.dataStore.edit { it[K.overdueOnTop] = v }
     suspend fun setFullScreenAlarms(v: Boolean) = context.dataStore.edit { it[K.fullScreen] = v }
     suspend fun setPopupOverApps(v: Boolean) = context.dataStore.edit { it[K.popup] = v }
-    suspend fun setAlarmSound(v: Boolean) = context.dataStore.edit { it[K.sound] = v }
+    suspend fun setReminderSound(v: String) = context.dataStore.edit { it[K.soundName] = v }
+    suspend fun setShowClosedOnToday(v: Boolean) = context.dataStore.edit { it[K.showClosed] = v }
     suspend fun setAlarmVibrate(v: Boolean) = context.dataStore.edit { it[K.vibrate] = v }
     suspend fun setFullScreenPrompted() = context.dataStore.edit { it[K.fsPrompted] = true }
     suspend fun setAiProvider(v: AiProvider) = context.dataStore.edit { it[K.aiProvider] = v.name }

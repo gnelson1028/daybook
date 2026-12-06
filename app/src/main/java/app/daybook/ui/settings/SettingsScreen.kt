@@ -56,6 +56,10 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
+import androidx.compose.material.icons.rounded.ExpandMore
+import app.daybook.reminders.ReminderAlert
+import app.daybook.reminders.ReminderSound
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
@@ -134,6 +138,7 @@ fun SettingsScreen(c: AppContainer, settings: Settings, contentPadding: PaddingV
 private fun General(c: AppContainer, s: Settings) {
     val scope = rememberCoroutineScope()
     SwitchRow("Overdue at top", s.overdueOnTop) { scope.launch { c.settings.setOverdueOnTop(it) } }
+    SwitchRow("Show completed & won't do on Today", s.showClosedOnToday) { scope.launch { c.settings.setShowClosedOnToday(it) } }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -268,7 +273,7 @@ private fun Reminders(c: AppContainer, s: Settings) {
 
     SwitchRow("Full-screen reminder on lock screen", s.fullScreenAlarms) { scope.launch { c.settings.setFullScreenAlarms(it) } }
     SwitchRow("Pop-up over other apps", s.popupOverApps) { scope.launch { c.settings.setPopupOverApps(it) } }
-    SwitchRow("Sound", s.alarmSound) { scope.launch { c.settings.setAlarmSound(it) } }
+    SoundRow(ReminderSound.of(s.reminderSound)) { scope.launch { c.settings.setReminderSound(it.name) } }
     SwitchRow("Vibration", s.alarmVibrate) { scope.launch { c.settings.setAlarmVibrate(it) } }
     Spacer(Modifier.height(8.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -514,6 +519,49 @@ private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, 
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun SoundRow(current: ReminderSound, onPick: (ReminderSound) -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Sound", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(current.label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+        Icon(Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open) {
+        var picked by remember { mutableStateOf(current) }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Reminder sound") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ReminderSound.entries.forEach { snd ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    picked = snd
+                                    ReminderAlert.play(context, snd)
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = picked == snd, onClick = null, modifier = Modifier.padding(horizontal = 8.dp))
+                            Text(snd.label, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onPick(picked); open = false }) { Text("Done") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+        )
     }
 }
 

@@ -35,6 +35,7 @@ class AlarmReceiver : BroadcastReceiver() {
             val task = c.tasks.get(id) ?: return@goAsync
             if (!task.isOpen) return@goAsync
             c.notifier.show(task, c.settings.current())
+            kotlinx.coroutines.delay(2_500) // let the short sound finish before the receiver ends
         }
     }
 

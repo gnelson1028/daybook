@@ -139,7 +139,7 @@ fun TodayScreen(
 
         if (!settings.overdueOnTop) overdueSection()
 
-        if (closedToday.isNotEmpty()) {
+        if (settings.showClosedOnToday && closedToday.isNotEmpty()) {
             item(key = "closed_h") {
                 SectionHeader(
                     "Completed & won't do · ${closedToday.size}",

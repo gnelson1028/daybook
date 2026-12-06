@@ -7,8 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -26,30 +24,19 @@ object Channels {
     const val WAITING = "reminders_waiting"
     const val FOCUS_DONE = "focus_done"
 
-    fun reminder(sound: Boolean, vibrate: Boolean) = "reminders_" + (if (sound) "s" else "") + (if (vibrate) "v" else "") + "_1"
+    /** Pops up on screen but stays silent itself: Daybook plays the chosen sound once ([ReminderAlert]). */
+    const val REMINDER = "reminders_2"
 
     fun create(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        val alarmAudio = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        // Older versions had one channel per sound/vibrate combination; the sound now comes from Daybook.
+        nm.notificationChannels.filter { it.id.startsWith("reminders_") && it.id.endsWith("_1") }
+            .forEach { nm.deleteNotificationChannel(it.id) }
         val channels = mutableListOf<NotificationChannel>()
-        for (s in listOf(true, false)) for (v in listOf(true, false)) {
-            val name = when {
-                s && v -> "Reminders"
-                s -> "Reminders · sound only"
-                v -> "Reminders · vibrate only"
-                else -> "Reminders · silent"
-            }
-            channels += NotificationChannel(reminder(s, v), name, NotificationManager.IMPORTANCE_HIGH).apply {
-                if (s) setSound(sound, alarmAudio) else setSound(null, null)
-                enableVibration(v)
-                if (v) vibrationPattern = longArrayOf(0, 400, 250, 400)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                setBypassDnd(false)
-            }
+        channels += NotificationChannel(REMINDER, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
         channels += NotificationChannel(WAITING, "Reminders · waiting", NotificationManager.IMPORTANCE_LOW).apply {
             setSound(null, null)
@@ -78,22 +65,24 @@ class ReminderNotifier(private val context: Context) {
 
     /**
      * Shows one reminder at a time:
-     *  - phone in use (with "Display over other apps"): our card opens directly and plays the one sound;
-     *    the notification goes in the shade quietly, so no banner sits on top of the card.
-     *  - phone locked with full-screen on: the notification alerts once and opens the card; the card
+     *  - phone in use (with "Display over other apps"): our card opens directly; the notification goes
+     *    in the shade quietly, so no banner sits on top of the card.
+     *  - phone locked with full-screen on: the notification opens the card; the card
      *    then calls [quiet] so the notification stops popping up while the card is showing.
-     *  - otherwise: a normal notification that alerts once and stays until answered.
+     *  - otherwise: a normal notification that stays until answered.
+     * Either way the chosen sound plays once.
      */
     fun show(task: Task, settings: Settings) {
         if (!Channels.canPost(context)) return
         val cardDirect = settings.popupOverApps && Channels.canDrawOverApps(context) && isInUse()
         if (cardDirect) {
             post(task, quiet = true, settings = settings)
-            runCatching { context.startActivity(AlarmActivity.intent(context, task.id, alert = true)) }
+            runCatching { context.startActivity(AlarmActivity.intent(context, task.id)) }
                 .onFailure { post(task, quiet = false, settings = settings) }
-            return
+        } else {
+            post(task, quiet = false, settings = settings)
         }
-        post(task, quiet = false, settings = settings)
+        ReminderAlert.alert(context, ReminderSound.of(settings.reminderSound), settings.alarmVibrate)
     }
 
     /** Re-posts the reminder silently (no banner) while the card is on screen. */
@@ -116,7 +105,7 @@ class ReminderNotifier(private val context: Context) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val channel = if (quiet) Channels.WAITING else Channels.reminder(settings.alarmSound, settings.alarmVibrate)
+        val channel = if (quiet) Channels.WAITING else Channels.REMINDER
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(task.title)

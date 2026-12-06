@@ -84,7 +84,7 @@ import java.time.LocalTime
 
 /**
  * Daybook's own reminder pop-up: a card floating over the lock screen (via a full-screen intent).
- * Alerts once (the notification's sound, or its own when opened directly) and then waits for an answer.
+ * Daybook plays the chosen sound once when the reminder fires; the card then waits for an answer.
  * While it is showing, the notification is quiet in the shade so nothing else pops up on top of it.
  */
 class AlarmActivity : ComponentActivity() {
@@ -98,41 +98,15 @@ class AlarmActivity : ComponentActivity() {
         onShown(intent)
     }
 
-    /** Quiets the notification (no banner over the card) and plays the single alert if asked to. */
+    /** Quiets the notification so no banner sits on top of the card. */
     private fun onShown(intent: Intent) {
         val taskId = intent.getLongExtra(AlarmReceiver.EXTRA_TASK_ID, -1)
-        val alert = intent.getBooleanExtra(EXTRA_ALERT, false)
-        intent.removeExtra(EXTRA_ALERT)
         val c = container
         lifecycleScope.launch {
             val task = c.tasks.get(taskId) ?: return@launch
             if (!task.isOpen) return@launch
             val settings = c.settings.settings.first()
             c.notifier.quiet(task, settings)
-            if (alert) alertOnce(settings.alarmSound, settings.alarmVibrate)
-        }
-    }
-
-    private fun alertOnce(sound: Boolean, vibrate: Boolean) {
-        if (sound) runCatching {
-            val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-            android.media.RingtoneManager.getRingtone(this, uri)?.apply {
-                audioAttributes = android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                if (Build.VERSION.SDK_INT >= 28) isLooping = false
-                play()
-            }
-        }
-        if (vibrate) runCatching {
-            val effect = android.os.VibrationEffect.createWaveform(longArrayOf(0, 400, 250, 400), -1)
-            if (Build.VERSION.SDK_INT >= 31) {
-                getSystemService(android.os.VibratorManager::class.java).defaultVibrator.vibrate(effect)
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(android.os.Vibrator::class.java).vibrate(effect)
-            }
         }
     }
 
@@ -187,13 +161,11 @@ class AlarmActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SHOW_SNOOZE = "show_snooze"
-        private const val EXTRA_ALERT = "alert"
 
-        fun intent(context: Context, taskId: Long, showSnooze: Boolean = false, alert: Boolean = false) =
+        fun intent(context: Context, taskId: Long, showSnooze: Boolean = false) =
             Intent(context, AlarmActivity::class.java)
             .putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
             .putExtra(EXTRA_SHOW_SNOOZE, showSnooze)
-            .putExtra(EXTRA_ALERT, alert)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
     }
 }
