@@ -74,9 +74,12 @@ class TaskService(
         save(task.copy(dueDate = date.toEpochDay(), snoozedUntil = null, status = TaskStatus.OPEN, completedAt = null))
     }
 
-    suspend fun snooze(id: Long, minutes: Int = 10) {
+    suspend fun snooze(id: Long, minutes: Int = 10) = snoozeUntil(id, System.currentTimeMillis() + minutes * 60_000L)
+
+    /** Remind again at [at] (epoch millis), e.g. "remind me at 2 PM". */
+    suspend fun snoozeUntil(id: Long, at: Long) {
         val task = repo.get(id) ?: return
-        val snoozed = task.copy(snoozedUntil = System.currentTimeMillis() + minutes * 60_000L)
+        val snoozed = task.copy(snoozedUntil = at)
         repo.upsert(snoozed)
         effects.onChanged(snoozed)
     }

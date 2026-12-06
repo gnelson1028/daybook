@@ -14,7 +14,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class Backup(
-    val version: Int = 1,
+    val version: Int = 2,
     val exportedAt: Long = System.currentTimeMillis(),
     val lists: List<TaskList>,
     val tasks: List<Task>,
@@ -38,7 +38,11 @@ class BackupManager(
         val text = resolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
         val backup = json.decodeFromString<Backup>(text)
         require(backup.lists.isNotEmpty()) { "Backup has no lists" }
-        tasks.replaceAll(backup.lists, backup.tasks)
+        // Backups from before reminder offsets existed: keep their on-the-day reminders.
+        val upgraded = if (backup.version < 2) backup.tasks.map {
+            if (it.reminderDays == null && it.reminder && it.dueTime != null) it.copy(reminderDays = 0) else it
+        } else backup.tasks
+        tasks.replaceAll(backup.lists, upgraded)
         focus.replaceAll(backup.focusSessions)
         backup.tasks.size
     }

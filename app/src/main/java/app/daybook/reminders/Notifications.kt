@@ -60,6 +60,8 @@ object Channels {
         Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    fun canDrawOverApps(context: Context): Boolean = android.provider.Settings.canDrawOverlays(context)
+
     fun canUseFullScreen(context: Context): Boolean =
         if (Build.VERSION.SDK_INT >= 34) context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent() else true
 }
@@ -70,7 +72,11 @@ class ReminderNotifier(private val context: Context) {
     fun show(task: Task, settings: Settings) {
         if (!Channels.canPost(context)) return
         val fullScreen = settings.fullScreenAlarms && Channels.canUseFullScreen(context)
-        val time = task.time?.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)).orEmpty()
+        val today = java.time.LocalDate.now()
+        val whenText = listOfNotNull(
+            task.date?.takeIf { it != today }?.let { app.daybook.ui.common.Fmt.relative(it, today) },
+            task.time?.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)),
+        ).joinToString(" · ")
 
         val open = PendingIntent.getActivity(
             context, notificationId(task.id),
@@ -81,14 +87,30 @@ class ReminderNotifier(private val context: Context) {
         val builder = NotificationCompat.Builder(context, Channels.reminder(settings.alarmSound, settings.alarmVibrate))
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(task.title)
-            .setContentText(listOf(time, task.notes.lineSequence().firstOrNull().orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentText(whenText)
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    listOf(whenText, task.notes.trim()).filter { it.isNotBlank() }.joinToString("\n"),
+                ),
+            )
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
-            .setAutoCancel(true)
+            // Stays until Done / Snooze / Tomorrow; alerts once (one sound, no ringing loop).
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
             .addAction(0, "Done", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.DONE))
-            .addAction(0, "Snooze 10 min", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.SNOOZE))
+            // Snooze opens the reminder card with the snooze choices (10 min … pick a time).
+            .addAction(
+                0, "Snooze",
+                PendingIntent.getActivity(
+                    context, notificationId(task.id) + 500_000,
+                    AlarmActivity.intent(context, task.id, showSnooze = true),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             .addAction(0, "Tomorrow", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.TOMORROW))
 
         if (fullScreen) {
@@ -97,10 +119,23 @@ class ReminderNotifier(private val context: Context) {
                 AlarmActivity.intent(context, task.id),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            builder.setFullScreenIntent(alarm, true).setOngoing(true)
+            // Locked: the big card. In use: a pop-up banner that stays until answered.
+            builder.setFullScreenIntent(alarm, true)
         }
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(notificationId(task.id), builder.build())
+
+        // Phone in use: Android only shows a short banner, so open our own card over the current app
+        // (allowed once the user grants "Display over other apps"). Locked: the full-screen intent does it.
+        if (settings.popupOverApps && Channels.canDrawOverApps(context) && isInUse()) {
+            runCatching { context.startActivity(AlarmActivity.intent(context, task.id)) }
+        }
+    }
+
+    private fun isInUse(): Boolean {
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+        return power.isInteractive && !keyguard.isKeyguardLocked
     }
 
     fun cancel(taskId: Long) = NotificationManagerCompat.from(context).cancel(notificationId(taskId))

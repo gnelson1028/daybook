@@ -51,7 +51,10 @@ data class Task(
     val repeatUnit: RepeatUnit = RepeatUnit.WEEK,
     val repeatWeekdays: Int = 0,
     val subtasks: List<Subtask> = emptyList(),
+    /** Legacy on/off flag from schema v1–2; [reminderDays] replaces it. */
     val reminder: Boolean = true,
+    /** Days before the due date to remind; 0 = on the day, null = no reminder. */
+    val reminderDays: Int? = null,
     val snoozedUntil: Long? = null,
     val googleEventId: String? = null,
     /** Manual order (priority) set by dragging; null = after ordered tasks, by time. */
@@ -63,6 +66,17 @@ data class Task(
     val time: LocalTime? get() = dueTime?.let { LocalTime.of(it / 60, it % 60) }
     val repeat: Repeat get() = Repeat(repeatType, repeatInterval, repeatUnit, repeatWeekdays)
     val isOpen get() = status == TaskStatus.OPEN
+
+    /** When the reminder fires: the task's time (or 9:00 without one), [reminderDays] days early. */
+    fun reminderMillis(zone: ZoneId = ZoneId.systemDefault()): Long? {
+        val days = reminderDays ?: return null
+        val d = date ?: return null
+        return d.minusDays(days.toLong()).atTime(time ?: DEFAULT_REMINDER_TIME).atZone(zone).toInstant().toEpochMilli()
+    }
+
+    companion object {
+        val DEFAULT_REMINDER_TIME: LocalTime = LocalTime.of(9, 0)
+    }
 
     fun startDateTime(): LocalDateTime? {
         val d = date ?: return null

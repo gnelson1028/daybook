@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
@@ -196,7 +197,8 @@ fun TaskRowContent(task: Task, list: TaskList?, today: LocalDate, actions: TaskA
                     Meta("${task.subtasks.count { it.done }}/${task.subtasks.size}")
                 }
                 if (task.notes.isNotBlank()) add { MetaIcon(Icons.AutoMirrored.Rounded.StickyNote2) }
-                if (!task.reminder && task.time != null) add { MetaIcon(Icons.Rounded.NotificationsOff) }
+                if (task.reminderDays == null && task.time != null) add { MetaIcon(Icons.Rounded.NotificationsOff) }
+                if ((task.reminderDays ?: 0) > 0) add { MetaIcon(Icons.Rounded.NotificationsActive) }
                 if (list != null && showDate) add { Meta(list.name, color) }
             }
             if (parts.isNotEmpty()) {

@@ -266,7 +266,8 @@ private fun Reminders(c: AppContainer, s: Settings) {
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
 
-    SwitchRow("Full-screen alarm", s.fullScreenAlarms) { scope.launch { c.settings.setFullScreenAlarms(it) } }
+    SwitchRow("Full-screen reminder on lock screen", s.fullScreenAlarms) { scope.launch { c.settings.setFullScreenAlarms(it) } }
+    SwitchRow("Pop-up over other apps", s.popupOverApps) { scope.launch { c.settings.setPopupOverApps(it) } }
     SwitchRow("Sound", s.alarmSound) { scope.launch { c.settings.setAlarmSound(it) } }
     SwitchRow("Vibration", s.alarmVibrate) { scope.launch { c.settings.setAlarmVibrate(it) } }
     Spacer(Modifier.height(8.dp))
@@ -282,6 +283,9 @@ private fun Reminders(c: AppContainer, s: Settings) {
         if (Build.VERSION.SDK_INT >= 34) {
             context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
         }
+    }
+    PermissionRow("Display over other apps", Channels.canDrawOverApps(context)) {
+        context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
     }
     PermissionRow("Exact alarms", c.alarms.canScheduleExact()) {
         if (Build.VERSION.SDK_INT >= 31) {

@@ -20,7 +20,8 @@ class RoomTaskRepository(private val db: DaybookDatabase) : TaskRepository {
     override fun observeOpen() = tasks.observeOpen()
     override fun observe(id: Long) = tasks.observe(id)
     override suspend fun get(id: Long) = tasks.get(id)
-    override suspend fun openWithReminders() = tasks.openWithTime()
+    override suspend fun openWithReminders() = tasks.openWithReminders()
+    override suspend fun openTimed() = tasks.openTimed()
     override suspend fun openUpTo(today: LocalDate) = tasks.openUpTo(today.toEpochDay())
     override suspend fun upsert(task: Task): Long {
         val stamped = task.copy(updatedAt = System.currentTimeMillis())

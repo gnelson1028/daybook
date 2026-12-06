@@ -22,6 +22,7 @@ interface TaskRepository {
     fun observe(id: Long): Flow<Task?>
     suspend fun get(id: Long): Task?
     suspend fun openWithReminders(): List<Task>
+    suspend fun openTimed(): List<Task>
     suspend fun openUpTo(today: LocalDate): List<Task>
     suspend fun upsert(task: Task): Long
     suspend fun setGoogleEventId(id: Long, eventId: String?)

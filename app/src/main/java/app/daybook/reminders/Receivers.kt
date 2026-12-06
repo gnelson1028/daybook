@@ -55,7 +55,11 @@ class ReminderActionReceiver : BroadcastReceiver() {
             AlarmEvents.handled.tryEmit(id)
             when (action) {
                 DONE -> c.taskService.complete(id)
-                SNOOZE -> c.taskService.snooze(id, 10)
+                SNOOZE -> {
+                    val until = intent.getLongExtra(EXTRA_UNTIL, 0)
+                    if (until > System.currentTimeMillis()) c.taskService.snoozeUntil(id, until)
+                    else c.taskService.snooze(id, intent.getIntExtra(EXTRA_MINUTES, 10))
+                }
                 TOMORROW -> c.taskService.moveToTomorrow(id)
             }
         }
@@ -65,6 +69,8 @@ class ReminderActionReceiver : BroadcastReceiver() {
         const val DONE = "app.daybook.DONE"
         const val SNOOZE = "app.daybook.SNOOZE"
         const val TOMORROW = "app.daybook.TOMORROW"
+        const val EXTRA_MINUTES = "minutes"
+        const val EXTRA_UNTIL = "until"
 
         fun pending(context: Context, taskId: Long, action: String): PendingIntent {
             val code = (taskId.toInt() * 4) + when (action) { DONE -> 1; SNOOZE -> 2; else -> 3 }

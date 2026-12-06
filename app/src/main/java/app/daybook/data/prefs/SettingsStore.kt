@@ -22,6 +22,7 @@ data class Settings(
     val palette: String = "WARM",
     val overdueOnTop: Boolean = false,
     val fullScreenAlarms: Boolean = true,
+    val popupOverApps: Boolean = true,
     val alarmSound: Boolean = true,
     val alarmVibrate: Boolean = true,
     val fullScreenPrompted: Boolean = false,
@@ -48,6 +49,7 @@ class SettingsStore(private val context: Context) {
         val palette = stringPreferencesKey("palette")
         val overdueOnTop = booleanPreferencesKey("overdue_top")
         val fullScreen = booleanPreferencesKey("full_screen")
+        val popup = booleanPreferencesKey("popup_over_apps")
         val sound = booleanPreferencesKey("sound")
         val vibrate = booleanPreferencesKey("vibrate")
         val fsPrompted = booleanPreferencesKey("fs_prompted")
@@ -72,6 +74,7 @@ class SettingsStore(private val context: Context) {
         palette = this[K.palette] ?: "WARM",
         overdueOnTop = this[K.overdueOnTop] ?: false,
         fullScreenAlarms = this[K.fullScreen] ?: true,
+        popupOverApps = this[K.popup] ?: true,
         alarmSound = this[K.sound] ?: true,
         alarmVibrate = this[K.vibrate] ?: true,
         fullScreenPrompted = this[K.fsPrompted] ?: false,
@@ -91,6 +94,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setPalette(v: String) = context.dataStore.edit { it[K.palette] = v }
     suspend fun setOverdueOnTop(v: Boolean) = context.dataStore.edit { it[K.overdueOnTop] = v }
     suspend fun setFullScreenAlarms(v: Boolean) = context.dataStore.edit { it[K.fullScreen] = v }
+    suspend fun setPopupOverApps(v: Boolean) = context.dataStore.edit { it[K.popup] = v }
     suspend fun setAlarmSound(v: Boolean) = context.dataStore.edit { it[K.sound] = v }
     suspend fun setAlarmVibrate(v: Boolean) = context.dataStore.edit { it[K.vibrate] = v }
     suspend fun setFullScreenPrompted() = context.dataStore.edit { it[K.fsPrompted] = true }

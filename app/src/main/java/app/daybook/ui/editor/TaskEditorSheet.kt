@@ -1,7 +1,10 @@
 package app.daybook.ui.editor
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,36 +18,42 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
@@ -57,11 +66,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.daybook.data.model.Repeat
 import app.daybook.data.model.RepeatType
@@ -71,6 +85,7 @@ import app.daybook.data.model.Task
 import app.daybook.data.model.TaskList
 import app.daybook.domain.QuickAddParser
 import app.daybook.domain.Recurrence
+import app.daybook.ui.common.Dot
 import app.daybook.ui.common.Fmt
 import app.daybook.ui.theme.listColor
 import java.time.DayOfWeek
@@ -80,9 +95,24 @@ import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.TextStyle
 
+private val REMINDER_OPTIONS = listOf<Int?>(null, 0, 1, 2, 3, 7)
+
+fun reminderLabel(days: Int?): String = when (days) {
+    null -> "None"
+    0 -> "On the day"
+    1 -> "1 day early"
+    7 -> "1 week early"
+    else -> "$days days early"
+}
+
+private val REPEAT_OPTIONS = listOf(
+    RepeatType.NONE to "None", RepeatType.DAILY to "Daily", RepeatType.WEEKDAYS to "Weekdays",
+    RepeatType.WEEKLY to "Weekly", RepeatType.MONTHLY to "Monthly", RepeatType.CUSTOM to "Custom…",
+)
+
 /**
- * Create or edit a task. New tasks parse their title ("dentist tomorrow 3pm") unless the user has
- * picked a date or time by hand.
+ * Create or edit a task. New tasks parse their title ("dentist tomorrow 3pm") unless a date or
+ * time was picked by hand.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -104,12 +134,13 @@ fun TaskEditorSheet(
     var listId by remember { mutableStateOf(initial.listId) }
     var repeat by remember { mutableStateOf(initial.repeat) }
     var notes by remember { mutableStateOf(initial.notes) }
-    var reminder by remember { mutableStateOf(initial.reminder) }
+    var reminderDays by remember { mutableStateOf(initial.reminderDays) }
+    // Until chosen by hand, a task with a time gets an on-the-day reminder.
+    var reminderTouched by remember { mutableStateOf(!isNew && (initial.reminderDays != null || initial.time != null)) }
     val subtasks = remember { mutableStateListOf<Subtask>().apply { addAll(initial.subtasks) } }
     var newSub by remember { mutableStateOf("") }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
-    var showRepeat by remember { mutableStateOf(initial.repeat.type == RepeatType.CUSTOM) }
 
     val parsed = remember(title, lists, today) {
         if (isNew) QuickAddParser.parse(title, today, lists.map { it.name }) else null
@@ -118,6 +149,12 @@ fun TaskEditorSheet(
     val effTime = if (!timeTouched && parsed?.time != null) parsed.time else time
     val effRepeat = if (repeat.type == RepeatType.NONE && parsed?.repeat != null) parsed.repeat else repeat
     val effList = parsed?.listName?.let { n -> lists.firstOrNull { it.name == n }?.id } ?: listId
+    val effReminder = when {
+        effDate == null -> null
+        reminderTouched -> reminderDays
+        effTime != null -> 0
+        else -> null
+    }
 
     fun build(): Task {
         val finalTitle = (parsed?.title ?: title).trim()
@@ -127,7 +164,7 @@ fun TaskEditorSheet(
             dueTime = effTime?.let { it.hour * 60 + it.minute },
             listId = effList,
             notes = notes.trim(),
-            reminder = reminder,
+            reminderDays = effReminder,
             subtasks = subtasks.toList() + listOfNotNull(newSub.trim().takeIf { it.isNotEmpty() }?.let { Subtask(it) }),
         ).withRepeat(effRepeat)
     }
@@ -145,6 +182,7 @@ fun TaskEditorSheet(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
+            // --- Title ------------------------------------------------------------------
             TextField(
                 value = title,
                 onValueChange = { v ->
@@ -153,133 +191,166 @@ fun TaskEditorSheet(
                         if (title.isNotBlank()) onSave(build())
                     } else title = v
                 },
-                placeholder = { Text("Task") },
+                placeholder = { Text("What needs doing?") },
                 textStyle = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
                 ),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (title.isNotBlank()) onSave(build()) }),
             )
 
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                InputChip(
-                    selected = effDate != null,
+            // --- When -------------------------------------------------------------------
+            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(
+                    icon = Icons.Rounded.Event,
+                    text = effDate?.let { Fmt.relative(it, today) } ?: "Date",
+                    active = effDate != null,
                     onClick = { showDate = true },
-                    label = { Text(effDate?.let { Fmt.relative(it, today) } ?: "Date") },
-                    leadingIcon = { Icon(Icons.Rounded.Event, null, Modifier.size(18.dp)) },
-                    trailingIcon = if (effDate != null) {
-                        { Icon(Icons.Rounded.Close, "Clear", Modifier.size(16.dp).clickableNoRipple { date = null; time = null; dateTouched = true; timeTouched = true }) }
-                    } else null,
+                    onClear = { date = null; time = null; dateTouched = true; timeTouched = true },
                 )
-                InputChip(
-                    selected = effTime != null,
+                Pill(
+                    icon = Icons.Rounded.Schedule,
+                    text = effTime?.let(Fmt::time) ?: "Time",
+                    active = effTime != null,
                     onClick = { showTime = true },
-                    label = { Text(effTime?.let(Fmt::time) ?: "Time") },
-                    leadingIcon = { Icon(Icons.Rounded.Schedule, null, Modifier.size(18.dp)) },
-                    trailingIcon = if (effTime != null) {
-                        { Icon(Icons.Rounded.Close, "Clear", Modifier.size(16.dp).clickableNoRipple { time = null; timeTouched = true }) }
-                    } else null,
-                )
-                if (effTime != null) {
-                    FilterChip(
-                        selected = reminder,
-                        onClick = { reminder = !reminder },
-                        label = { Text(if (reminder) "Alarm" else "No alarm") },
-                        leadingIcon = {
-                            Icon(if (reminder) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff, null, Modifier.size(18.dp))
-                        },
-                    )
-                }
-            }
-
-            Label("List")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                lists.forEach { l ->
-                    FilterChip(
-                        selected = effList == l.id,
-                        onClick = { listId = l.id },
-                        label = { Text(l.name) },
-                        leadingIcon = { app.daybook.ui.common.Dot(listColor(l.color), 8.dp) },
-                    )
-                }
-            }
-
-            Label("Repeat")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    RepeatType.NONE to "None", RepeatType.DAILY to "Daily", RepeatType.WEEKDAYS to "Weekdays",
-                    RepeatType.WEEKLY to "Weekly", RepeatType.MONTHLY to "Monthly", RepeatType.CUSTOM to "Custom",
-                ).forEach { (type, label) ->
-                    FilterChip(
-                        selected = effRepeat.type == type,
-                        onClick = {
-                            repeat = if (type == RepeatType.CUSTOM) {
-                                Repeat(RepeatType.CUSTOM, 1, RepeatUnit.WEEK, effDate?.let { 1 shl (it.dayOfWeek.value - 1) } ?: 0)
-                            } else Repeat(type)
-                            showRepeat = type == RepeatType.CUSTOM
-                        },
-                        label = { Text(label) },
-                    )
-                }
-            }
-            if (showRepeat && effRepeat.type == RepeatType.CUSTOM) {
-                CustomRepeat(effRepeat) { repeat = it }
-            }
-            if (effRepeat.isRepeating) {
-                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Repeat, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(4.dp))
-                    Text(Recurrence.label(effRepeat), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-
-            Label("Checklist")
-            subtasks.forEachIndexed { i, s ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = s.done, onCheckedChange = { subtasks[i] = s.copy(done = it) })
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = s.text,
-                        onValueChange = { subtasks[i] = s.copy(text = it) },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { subtasks.removeAt(i) }) { Icon(Icons.Rounded.Close, "Remove", Modifier.size(18.dp)) }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Add, null, Modifier.padding(12.dp).size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextField(
-                    value = newSub,
-                    onValueChange = { newSub = it },
-                    placeholder = { Text("Item") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                    ),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-                    keyboardActions = KeyboardActions(onNext = {
-                        if (newSub.isNotBlank()) { subtasks += Subtask(newSub.trim()); newSub = "" }
-                    }),
+                    onClear = { time = null; timeTouched = true },
                 )
             }
 
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // --- Properties ---------------------------------------------------------------
+            val list = lists.firstOrNull { it.id == effList }
+            DropdownRow(
+                icon = Icons.Rounded.Folder,
+                label = "List",
+                value = {
+                    if (list != null) {
+                        Dot(listColor(list.color), 9.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(list.name)
+                    }
+                },
+            ) { close ->
+                lists.forEach { l ->
+                    DropdownMenuItem(
+                        text = { Text(l.name) },
+                        leadingIcon = { Dot(listColor(l.color), 10.dp) },
+                        onClick = { listId = l.id; close() },
+                    )
+                }
+            }
+            DropdownRow(
+                icon = Icons.Rounded.Notifications,
+                label = "Reminder",
+                enabled = effDate != null,
+                value = {
+                    Text(
+                        if (effDate == null) "Needs a date"
+                        else reminderLabel(effReminder) + if (effReminder != null) " · " + Fmt.time(effTime ?: Task.DEFAULT_REMINDER_TIME) else "",
+                    )
+                },
+            ) { close ->
+                REMINDER_OPTIONS.forEach { d ->
+                    DropdownMenuItem(
+                        text = { Text(reminderLabel(d)) },
+                        onClick = { reminderDays = d; reminderTouched = true; close() },
+                    )
+                }
+            }
+            DropdownRow(
+                icon = Icons.Rounded.Repeat,
+                label = "Repeat",
+                value = { Text(if (effRepeat.isRepeating) Recurrence.label(effRepeat) else "None") },
+            ) { close ->
+                REPEAT_OPTIONS.forEach { (type, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = {
+                            repeat = if (type == RepeatType.CUSTOM) {
+                                Repeat(RepeatType.CUSTOM, 1, RepeatUnit.WEEK, effDate?.let { 1 shl (it.dayOfWeek.value - 1) } ?: 0)
+                            } else Repeat(type)
+                            close()
+                        },
+                    )
+                }
+            }
+            if (effRepeat.type == RepeatType.CUSTOM) {
+                CustomRepeat(effRepeat) { repeat = it }
+            }
+
+            HorizontalDivider(Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+            // --- Checklist ------------------------------------------------------------------
+            SectionLabel(Icons.Rounded.Checklist, "Checklist")
+            subtasks.forEachIndexed { i, s ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = s.done, onCheckedChange = { subtasks[i] = s.copy(done = it) })
+                    BasicTextField(
+                        value = s.text,
+                        onValueChange = { subtasks[i] = s.copy(text = it) },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = if (s.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            textDecoration = if (s.done) TextDecoration.LineThrough else null,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { subtasks.removeAt(i) }) {
+                        Icon(Icons.Rounded.Close, "Remove", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Add, null, Modifier.padding(horizontal = 12.dp).size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                BasicTextField(
+                    value = newSub,
+                    onValueChange = { newSub = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = {
+                        if (newSub.isNotBlank()) { subtasks += Subtask(newSub.trim()); newSub = "" }
+                    }),
+                    modifier = Modifier.weight(1f).padding(vertical = 14.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (newSub.isEmpty()) Text("Add item", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            inner()
+                        }
+                    },
+                )
+            }
+
+            // --- Notes ----------------------------------------------------------------------
+            SectionLabel(Icons.AutoMirrored.Rounded.Notes, "Notes")
+            BasicTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                placeholder = { Text("Notes") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(14.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (notes.isEmpty()) Text("Add notes", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                        inner()
+                    }
+                },
             )
 
+            // --- Actions --------------------------------------------------------------------
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {
@@ -334,24 +405,97 @@ fun TaskEditorSheet(
     }
 }
 
+/** Date/time pill: tap to pick, × to clear. */
+@Composable
+private fun Pill(icon: ImageVector, text: String, active: Boolean, onClick: () -> Unit, onClear: () -> Unit) {
+    val bg = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
+    val fg = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick)
+            .padding(start = 14.dp, end = if (active) 6.dp else 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = fg)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.labelLarge, color = fg)
+        if (active) {
+            Icon(
+                Icons.Rounded.Close, "Clear",
+                Modifier.padding(start = 6.dp).size(22.dp).clip(RoundedCornerShape(50))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClear)
+                    .padding(3.dp),
+                tint = fg,
+            )
+        }
+    }
+}
+
+/** A labelled row whose value opens a dropdown menu. */
+@Composable
+private fun DropdownRow(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    value: @Composable () -> Unit,
+    menu: @Composable (close: () -> Unit) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val alpha = if (enabled) 1f else 0.45f
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled) { open = true }
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha))
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
+        Box {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.primary.copy(alpha = alpha),
+                ) {
+                    androidx.compose.material3.ProvideTextStyle(MaterialTheme.typography.labelLarge) { value() }
+                }
+                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(icon: ImageVector, text: String) {
+    Row(Modifier.padding(start = 4.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomRepeat(r: Repeat, onChange: (Repeat) -> Unit) {
-    Column(Modifier.padding(top = 8.dp)) {
+    val locale = LocalConfiguration.current.locales[0]
+    Column(
+        Modifier.fillMaxWidth().padding(start = 42.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(12.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Every", style = MaterialTheme.typography.bodyMedium)
             IconButton(onClick = { onChange(r.copy(interval = (r.interval - 1).coerceAtLeast(1))) }) { Text("−", style = MaterialTheme.typography.titleLarge) }
             Text("${r.interval}", style = MaterialTheme.typography.titleMedium)
             IconButton(onClick = { onChange(r.copy(interval = (r.interval + 1).coerceAtMost(99))) }) { Text("+", style = MaterialTheme.typography.titleLarge) }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(RepeatUnit.DAY to "Days", RepeatUnit.WEEK to "Weeks", RepeatUnit.MONTH to "Months", RepeatUnit.YEAR to "Years").forEach { (u, l) ->
                 FilterChip(selected = r.unit == u, onClick = { onChange(r.copy(unit = u)) }, label = { Text(l) })
             }
         }
         if (r.unit == RepeatUnit.WEEK) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 DayOfWeek.entries.forEach { d ->
                     val bit = 1 shl (d.value - 1)
                     FilterChip(
@@ -364,20 +508,3 @@ private fun CustomRepeat(r: Repeat, onChange: (Repeat) -> Unit) {
         }
     }
 }
-
-@Composable
-private fun Label(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 16.dp, bottom = 6.dp),
-    )
-}
-
-@Composable
-private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier {
-    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    return this.then(Modifier.clickable(interactionSource = source, indication = null, onClick = onClick))
-}
-

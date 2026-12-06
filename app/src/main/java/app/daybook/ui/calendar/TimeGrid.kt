@@ -87,11 +87,13 @@ internal fun DayColumn(
     BoxWithConstraints(
         modifier
             .pointerInput(day) {
-                detectTapGestures(onLongPress = { pos: Offset ->
+                // Tap (or long-press) an empty slot to add a task there, snapped to the half hour.
+                val add = { pos: Offset ->
                     val minutes = ((pos.y / hourPx) * 60).toInt().coerceIn(0, 24 * 60 - 1)
                     val snapped = (minutes / 30) * 30
                     onAdd(day, LocalTime.of(snapped / 60, snapped % 60))
-                })
+                }
+                detectTapGestures(onTap = add, onLongPress = add)
             },
     ) {
         val width = maxWidth

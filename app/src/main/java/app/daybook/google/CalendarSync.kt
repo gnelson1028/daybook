@@ -75,7 +75,7 @@ class CalendarSync(
 
     /** Pushes every open timed task, e.g. right after sync is turned on. */
     suspend fun pushAll() {
-        tasks.openWithReminders().forEach { enqueuePush(it.id) }
+        tasks.openTimed().forEach { enqueuePush(it.id) }
     }
 
     suspend fun calendars(): List<GCalendar> {

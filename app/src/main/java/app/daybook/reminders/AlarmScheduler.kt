@@ -14,8 +14,8 @@ class AlarmScheduler(private val context: Context) {
     fun canScheduleExact(): Boolean = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
 
     fun triggerAt(task: Task): Long? {
-        if (!task.isOpen || !task.reminder) return null
-        return task.snoozedUntil ?: task.startMillis()
+        if (!task.isOpen) return null
+        return task.snoozedUntil ?: task.reminderMillis()
     }
 
     fun schedule(task: Task) {

@@ -6,6 +6,23 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -101,7 +118,8 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Task?>(null) }
     var currentList by rememberSaveable { mutableLongStateOf(1L) }
-    var addChoice by remember { mutableStateOf(false) }
+    var fabOpen by remember { mutableStateOf(false) }
+    var photoChoice by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val lists by c.tasks.observeLists().collectAsStateWithLifecycle(emptyList())
     val capture = remember { CaptureController(c, scope) }
@@ -187,19 +205,39 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
         },
         floatingActionButton = {
             if (tab in 0..2) {
-                FloatingActionButton(
-                    onClick = { addChoice = true },
-                    shape = RoundedCornerShape(18.dp),
-                ) { Icon(Icons.Rounded.Add, "Add task") }
+                SpeedDial(
+                    open = fabOpen,
+                    onToggle = { fabOpen = !fabOpen },
+                    actions = listOf(
+                        DialAction(Icons.Rounded.CameraAlt, "Camera") { fabOpen = false; photoChoice = true },
+                        DialAction(Icons.Rounded.Mic, "Voice") { fabOpen = false; startSpeech() },
+                        DialAction(Icons.Rounded.Edit, "Type") {
+                            fabOpen = false
+                            if (tab == 2) newTask(null, null, currentList) else newTask()
+                        },
+                    ),
+                )
             }
         },
     ) { padding ->
+        LaunchedEffect(tab) { fabOpen = false }
+        androidx.activity.compose.BackHandler(enabled = fabOpen) { fabOpen = false }
+        Box(Modifier.fillMaxSize()) {
         when (tab) {
             0 -> TodayScreen(c, today, settings, actions, padding)
             1 -> CalendarScreen(c, today, settings.lastCalendarView, actions, { d, t -> newTask(d, t) }, padding)
             2 -> ListsScreen(c, today, actions, { currentList = it }, padding)
             3 -> FocusScreen(c, today, settings, padding)
             else -> SettingsScreen(c, settings, padding)
+        }
+        // Dim the screen behind the open speed dial; tapping it closes the dial.
+        AnimatedVisibility(fabOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { fabOpen = false },
+            )
+        }
         }
     }
 
@@ -214,25 +252,16 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
         )
     }
 
-    if (addChoice) {
-        ModalBottomSheet(onDismissRequest = { addChoice = false }) {
-            Column(
+    if (photoChoice) {
+        ModalBottomSheet(onDismissRequest = { photoChoice = false }) {
+            Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp).navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AddOption(Icons.Rounded.Keyboard, "Type", Modifier.weight(1f)) {
-                        addChoice = false
-                        if (tab == 2) newTask(null, null, currentList) else newTask()
-                    }
-                    AddOption(Icons.Rounded.Mic, "Voice", Modifier.weight(1f)) { addChoice = false; startSpeech() }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AddOption(Icons.Rounded.CameraAlt, "Camera", Modifier.weight(1f)) { addChoice = false; startCamera() }
-                    AddOption(Icons.Rounded.PhotoLibrary, "Photos", Modifier.weight(1f)) {
-                        addChoice = false
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
+                AddOption(Icons.Rounded.CameraAlt, "Camera", Modifier.weight(1f)) { photoChoice = false; startCamera() }
+                AddOption(Icons.Rounded.PhotoLibrary, "Photos", Modifier.weight(1f)) {
+                    photoChoice = false
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
             }
         }
@@ -250,6 +279,48 @@ private fun AddOption(icon: ImageVector, label: String, modifier: Modifier, onCl
             Icon(icon, null, Modifier.size(28.dp))
             Spacer(Modifier.height(6.dp))
             Text(label)
+        }
+    }
+}
+
+private data class DialAction(val icon: ImageVector, val label: String, val onClick: () -> Unit)
+
+/** + button that fans out labelled mini buttons above it; the + turns into ×. */
+@Composable
+private fun SpeedDial(open: Boolean, onToggle: () -> Unit, actions: List<DialAction>) {
+    val rotation by animateFloatAsState(if (open) 135f else 0f, tween(220), label = "fab")
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        actions.forEachIndexed { i, a ->
+            // Bottom items appear first, top items last.
+            val delay = (actions.size - 1 - i) * 40
+            AnimatedVisibility(
+                visible = open,
+                enter = fadeIn(tween(160, delay)) + slideInVertically(tween(220, delay)) { it / 2 } + scaleIn(tween(220, delay), 0.8f),
+                exit = fadeOut(tween(120)) + slideOutVertically(tween(160)) { it / 2 },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(end = 4.dp),
+                ) {
+                    Surface(
+                        onClick = a.onClick,
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = 2.dp,
+                    ) {
+                        Text(a.label, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    SmallFloatingActionButton(
+                        onClick = a.onClick,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) { Icon(a.icon, a.label) }
+                }
+            }
+        }
+        FloatingActionButton(onClick = onToggle, shape = RoundedCornerShape(18.dp)) {
+            Icon(Icons.Rounded.Add, if (open) "Close" else "Add task", Modifier.rotate(rotation))
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Upsert
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import app.daybook.data.model.CalendarEvent
 import app.daybook.data.model.DayTotal
@@ -58,8 +59,11 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun get(id: Long): Task?
 
-    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueTime IS NOT NULL AND reminder = 1")
-    suspend fun openWithTime(): List<Task>
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND (reminderDays IS NOT NULL OR snoozedUntil IS NOT NULL)")
+    suspend fun openWithReminders(): List<Task>
+
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueDate IS NOT NULL AND dueTime IS NOT NULL")
+    suspend fun openTimed(): List<Task>
 
     @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND (dueDate <= :today) ORDER BY dueDate < :today DESC, position IS NULL, position, dueTime IS NULL, dueTime")
     suspend fun openUpTo(today: Long): List<Task>
@@ -162,7 +166,7 @@ interface EventDao {
 
 @Database(
     entities = [Task::class, TaskList::class, FocusSession::class, CalendarEvent::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
@@ -174,8 +178,17 @@ abstract class DaybookDatabase : RoomDatabase() {
     abstract fun events(): EventDao
 
     companion object {
+        /** v3: per-task reminder offset; existing timed tasks with reminders keep an on-the-day reminder. */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN reminderDays INTEGER")
+                db.execSQL("UPDATE tasks SET reminderDays = 0 WHERE reminder = 1 AND dueTime IS NOT NULL")
+            }
+        }
+
         fun build(context: Context): DaybookDatabase =
             Room.databaseBuilder(context, DaybookDatabase::class.java, "daybook.db")
+                .addMigrations(MIGRATION_2_3)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         db.execSQL("INSERT INTO lists (id, name, color, sortOrder) VALUES (1, 'Personal', 0, 0)")

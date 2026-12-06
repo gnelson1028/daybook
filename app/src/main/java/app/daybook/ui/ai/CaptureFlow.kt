@@ -160,6 +160,7 @@ fun DraftTask.toTask(lists: List<TaskList>, default: Long) = Task(
     notes = notes,
     listId = list?.let { n -> lists.firstOrNull { it.name.equals(n, true) }?.id } ?: default,
     subtasks = subtasks.map { app.daybook.data.model.Subtask(it) },
+    reminderDays = if (time != null) 0 else null,
 ).withRepeat(repeat)
 
 fun Task.toDraft(lists: List<TaskList>) = DraftTask(
