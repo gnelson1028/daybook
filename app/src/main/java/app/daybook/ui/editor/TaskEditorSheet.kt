@@ -98,8 +98,9 @@ fun TaskEditorSheet(
     var title by remember { mutableStateOf(initial.title) }
     var date by remember { mutableStateOf(initial.date) }
     var time by remember { mutableStateOf(initial.time) }
-    var dateTouched by remember { mutableStateOf(initial.date != null) }
-    var timeTouched by remember { mutableStateOf(initial.time != null) }
+    // For a new task, typed dates ("tomorrow 3pm") win over the prefilled day until a date is picked by hand.
+    var dateTouched by remember { mutableStateOf(!isNew && initial.date != null) }
+    var timeTouched by remember { mutableStateOf(!isNew && initial.time != null) }
     var listId by remember { mutableStateOf(initial.listId) }
     var repeat by remember { mutableStateOf(initial.repeat) }
     var notes by remember { mutableStateOf(initial.notes) }
@@ -146,7 +147,12 @@ fun TaskEditorSheet(
         ) {
             TextField(
                 value = title,
-                onValueChange = { title = it },
+                onValueChange = { v ->
+                    if ('\n' in v) {
+                        title = v.replace("\n", "")
+                        if (title.isNotBlank()) onSave(build())
+                    } else title = v
+                },
                 placeholder = { Text("Task") },
                 textStyle = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
