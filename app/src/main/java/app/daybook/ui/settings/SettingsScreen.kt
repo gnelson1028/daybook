@@ -1,5 +1,12 @@
 package app.daybook.ui.settings
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import app.daybook.data.model.ReminderOptions
+import app.daybook.ui.common.Fmt
+import app.daybook.ui.common.ReminderPresetDialog
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -381,6 +388,12 @@ private fun Reminders(c: AppContainer, s: Settings) {
     SwitchRow("Vibration", s.alarmVibrate) { scope.launch { c.settings.setAlarmVibrate(it) } }
     Spacer(Modifier.height(8.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    ReminderDefaultsSection(c, s)
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    DayPartsSection(c, s)
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Heading("Permissions")
     @Suppress("UNUSED_EXPRESSION") refresh
     PermissionRow("Notifications", Channels.canPost(context)) {
@@ -400,6 +413,126 @@ private fun Reminders(c: AppContainer, s: Settings) {
         if (Build.VERSION.SDK_INT >= 31) {
             context.startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
         }
+    }
+}
+
+/** Default reminders for new tasks, overall and per list, and how constant reminders repeat. */
+@Composable
+private fun ReminderDefaultsSection(c: AppContainer, s: Settings) {
+    val scope = rememberCoroutineScope()
+    val lists by c.tasks.observeLists().collectAsStateWithLifecycle(emptyList())
+    val defaults = s.reminderDefaults
+    // null = nothing open, 0 = all lists, otherwise a list id.
+    var editing by remember { mutableStateOf<Long?>(null) }
+
+    Heading("Default reminders")
+    Text(
+        "New tasks with a time start with these. You can still change them on each task, and anything you tell the AI wins for that task.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ValueRow("All lists", ReminderOptions.summary(defaults.all.reminders, defaults.all.constant)) { editing = 0L }
+    lists.forEach { l ->
+        val own = defaults.lists[l.id]
+        ValueRow(
+            l.name,
+            own?.let { ReminderOptions.summary(it.reminders, it.constant) } ?: "Same as all lists",
+            dot = listColor(l.color),
+        ) { editing = l.id }
+    }
+
+    editing?.let { id ->
+        val list = lists.firstOrNull { it.id == id }
+        ReminderPresetDialog(
+            title = if (list == null) "Reminders for all lists" else "Reminders for ${list.name}",
+            initial = if (list == null) defaults.all else defaults.forList(id),
+            inheritLabel = if (list != null) "Same as all lists" else null,
+            onSave = { preset ->
+                val next = when {
+                    list == null -> defaults.copy(all = preset ?: defaults.all)
+                    preset == null -> defaults.copy(lists = defaults.lists - id)
+                    else -> defaults.copy(lists = defaults.lists + (id to preset))
+                }
+                scope.launch { c.settings.setReminderDefaults(next) }
+                editing = null
+            },
+            onDismiss = { editing = null },
+        )
+    }
+
+    Heading("Constant reminders")
+    var nagMenu by remember { mutableStateOf(false) }
+    Box {
+        ValueRow("Remind again every", "${s.nagMinutes} min") { nagMenu = true }
+        DropdownMenu(expanded = nagMenu, onDismissRequest = { nagMenu = false }) {
+            listOf(5, 10, 15, 30, 60).forEach { m ->
+                DropdownMenuItem(text = { Text("$m minutes") }, onClick = {
+                    nagMenu = false
+                    scope.launch { c.settings.setNagMinutes(m); c.rescheduleAll() }
+                })
+            }
+        }
+    }
+    SwitchRow("Pause overnight (10 PM – 8 AM)", s.nagPauseOvernight) {
+        scope.launch { c.settings.setNagPauseOvernight(it); c.rescheduleAll() }
+    }
+}
+
+/** Times used for "morning", "this afternoon", "tonight"… when typing, speaking or sending a photo. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayPartsSection(c: AppContainer, s: Settings) {
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    Heading("Times of day")
+    Text(
+        "Used when you say or type \"this afternoon\", \"tonight\" and so on, so the task gets a time and shows on the calendar.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    s.dayParts.entries().forEach { (label, minute) ->
+        ValueRow(label, Fmt.time(java.time.LocalTime.of(minute / 60, minute % 60))) { editing = label to minute }
+    }
+    SwitchRow("AI asks which time when it's vague", s.confirmVagueTimes) { scope.launch { c.settings.setConfirmVagueTimes(it) } }
+
+    editing?.let { (label, minute) ->
+        val state = androidx.compose.material3.rememberTimePickerState(minute / 60, minute % 60)
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text(label) },
+            text = { androidx.compose.material3.TimePicker(state = state) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { c.settings.setDayParts(s.dayParts.with(label, state.hour * 60 + state.minute)) }
+                    editing = null
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** A setting whose value opens a picker. */
+@Composable
+private fun ValueRow(label: String, value: String, dot: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) {
+            Dot(dot, 10.dp)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 210.dp),
+        )
+        Icon(Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

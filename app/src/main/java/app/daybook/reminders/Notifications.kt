@@ -63,6 +63,9 @@ object Channels {
 class ReminderNotifier(private val context: Context) {
     fun notificationId(taskId: Long) = 10_000 + (taskId % 1_000_000).toInt()
 
+    /** The task a reminder notification belongs to (ids under a million, which covers any real use). */
+    fun taskIdOf(notificationId: Int): Long? = (notificationId - 10_000).takeIf { it in 0 until 1_000_000 }?.toLong()
+
     /**
      * Shows one reminder at a time:
      *  - phone in use (with "Display over other apps"): our card opens directly; the notification goes
@@ -74,12 +77,15 @@ class ReminderNotifier(private val context: Context) {
      */
     fun show(task: Task, settings: Settings) {
         if (!Channels.canPost(context)) return
-        val cardDirect = settings.popupOverApps && Channels.canDrawOverApps(context) && isInUse()
+        // While the card is already on screen, a new reminder joins it ("1 of 2") rather than popping up on top.
+        val cardDirect = AlarmActivity.visible || (settings.popupOverApps && Channels.canDrawOverApps(context) && isInUse())
         if (cardDirect) {
             post(task, quiet = true, settings = settings)
             runCatching { context.startActivity(AlarmActivity.intent(context, task.id)) }
                 .onFailure { post(task, quiet = false, settings = settings) }
         } else {
+            // Post it fresh, so a repeat (constant reminder) pops up and opens the card again.
+            cancel(task.id)
             post(task, quiet = false, settings = settings)
         }
         ReminderAlert.alert(context, ReminderSound.of(settings.reminderSound), settings.alarmVibrate)

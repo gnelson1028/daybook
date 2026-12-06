@@ -197,8 +197,9 @@ fun TaskRowContent(task: Task, list: TaskList?, today: LocalDate, actions: TaskA
                     Meta("${task.subtasks.count { it.done }}/${task.subtasks.size}")
                 }
                 if (task.notes.isNotBlank()) add { MetaIcon(Icons.AutoMirrored.Rounded.StickyNote2) }
-                if (task.reminderDays == null && task.time != null) add { MetaIcon(Icons.Rounded.NotificationsOff) }
-                if ((task.reminderDays ?: 0) > 0) add { MetaIcon(Icons.Rounded.NotificationsActive) }
+                if (!task.hasReminder && task.time != null) add { MetaIcon(Icons.Rounded.NotificationsOff) }
+                // Anything beyond a single at-the-time reminder: early, several, or constant.
+                if (task.constant || task.reminders.any { it > 0 }) add { MetaIcon(Icons.Rounded.NotificationsActive) }
                 if (list != null && showDate) add { Meta(list.name, color) }
             }
             if (parts.isNotEmpty()) {

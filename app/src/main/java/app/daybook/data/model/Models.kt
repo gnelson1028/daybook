@@ -1,5 +1,6 @@
 package app.daybook.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -51,11 +52,20 @@ data class Task(
     val repeatUnit: RepeatUnit = RepeatUnit.WEEK,
     val repeatWeekdays: Int = 0,
     val subtasks: List<Subtask> = emptyList(),
-    /** Legacy on/off flag from schema v1–2; [reminderDays] replaces it. */
+    /** Legacy on/off flag from schema v1–2. */
     val reminder: Boolean = true,
-    /** Days before the due date to remind; 0 = on the day, null = no reminder. */
+    /** Legacy (schema v3): days before the due date to remind. [reminders] replaces it. */
     val reminderDays: Int? = null,
+    /** Reminders, as minutes before the task starts (0 = at the time). Empty = no reminder. */
+    @ColumnInfo(defaultValue = "[]")
+    val reminders: List<Int> = emptyList(),
+    /** Keep alerting every few minutes until the task is done (a "constant reminder"). */
+    @ColumnInfo(defaultValue = "0")
+    val constant: Boolean = false,
     val snoozedUntil: Long? = null,
+    /** Where the task was before a snooze moved it, so a repeat goes back to its usual day and time. */
+    val originalDate: Long? = null,
+    val originalTime: Int? = null,
     val googleEventId: String? = null,
     /** Manual order (priority) set by dragging; null = after ordered tasks, by time. */
     val position: Long? = null,
@@ -67,11 +77,18 @@ data class Task(
     val repeat: Repeat get() = Repeat(repeatType, repeatInterval, repeatUnit, repeatWeekdays)
     val isOpen get() = status == TaskStatus.OPEN
 
-    /** When the reminder fires: the task's time (or 9:00 without one), [reminderDays] days early. */
-    fun reminderMillis(zone: ZoneId = ZoneId.systemDefault()): Long? {
-        val days = reminderDays ?: return null
+    val hasReminder get() = reminders.isNotEmpty() || constant
+
+    /** What reminders count back from: the task's time, or 9:00 on its day when it has no time. */
+    fun anchorMillis(zone: ZoneId = ZoneId.systemDefault()): Long? {
         val d = date ?: return null
-        return d.minusDays(days.toLong()).atTime(time ?: DEFAULT_REMINDER_TIME).atZone(zone).toInstant().toEpochMilli()
+        return d.atTime(time ?: DEFAULT_REMINDER_TIME).atZone(zone).toInstant().toEpochMilli()
+    }
+
+    /** Every moment a reminder is due, earliest first. */
+    fun reminderTimes(zone: ZoneId = ZoneId.systemDefault()): List<Long> {
+        val anchor = anchorMillis(zone) ?: return emptyList()
+        return reminders.distinct().map { anchor - it * 60_000L }.sorted()
     }
 
     companion object {

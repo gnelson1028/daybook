@@ -37,6 +37,9 @@ import java.time.LocalTime
 
 private val HOUR_H = 56.dp
 
+/** Minutes per calendar slot. */
+private const val SLOT = 15
+
 private data class Block(
     val key: String,
     val title: String,
@@ -70,8 +73,9 @@ internal fun DayColumn(
     val blocks = remember(tasks, events, day, lists) {
         val list = mutableListOf<Block>()
         tasks.forEach { t ->
-            val s = t.dueTime ?: return@forEach
-            list += Block("t${t.id}", t.title, s, (s + t.durationMinutes.coerceAtLeast(15)).coerceAtMost(24 * 60),
+            // Odd times (a task snoozed to 2:18) fill the quarter-hour slot they fall in (2:15).
+            val s = (t.dueTime ?: return@forEach) / SLOT * SLOT
+            list += Block("t${t.id}", t.title, s, (s + t.durationMinutes.coerceAtLeast(SLOT)).coerceAtMost(24 * 60),
                 listColor(lists[t.listId]?.color ?: 0), !t.isOpen, t)
         }
         events.forEach { e ->

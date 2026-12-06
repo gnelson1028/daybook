@@ -87,4 +87,43 @@ class QuickAddParserTest {
         assertEquals("update calendar for todays meeting notes", r.title)
         assertNull(r.date)
     }
+
+    @Test fun partsOfTheDayGetTimes() {
+        val a = p("call the bank this afternoon")
+        assertEquals("call the bank", a.title)
+        assertEquals(LocalTime.of(14, 0), a.time)
+
+        val b = p("send the report tomorrow morning")
+        assertEquals("send the report", b.title)
+        assertEquals(today.plusDays(1), b.date)
+        assertEquals(LocalTime.of(9, 0), b.time)
+
+        val c = p("finish slides by tonight")
+        assertEquals("finish slides", c.title)
+        assertEquals(today, c.date)
+        assertEquals(LocalTime.of(20, 0), c.time)
+
+        val d = p("laundry friday evening")
+        assertEquals("laundry", d.title)
+        assertEquals(LocalDate.of(2026, 12, 4), d.date)
+        assertEquals(LocalTime.of(18, 0), d.time)
+    }
+
+    @Test fun ownTimesOfDay() {
+        val r = QuickAddParser.parse("gym in the morning", today, emptyList(), app.daybook.data.model.DayParts(morning = 7 * 60 + 30))
+        assertEquals("gym", r.title)
+        assertEquals(LocalTime.of(7, 30), r.time)
+    }
+
+    @Test fun exactTimeBeatsPartOfDay() {
+        val r = p("dentist tomorrow afternoon at 3:30pm")
+        assertEquals(LocalTime.of(15, 30), r.time)
+    }
+
+    @Test fun titlesWithDayWordsStay() {
+        assertEquals("Morning run", p("Morning run").title)
+        assertNull(p("Morning run").time)
+        assertEquals("Game night", p("Game night").title)
+        assertNull(p("Game night").time)
+    }
 }

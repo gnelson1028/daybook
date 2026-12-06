@@ -111,8 +111,7 @@ class ClaudeCaptureSession(
             return@withContext AiTurn.Tasks(CapturePrompt.parseTasks(inputJson(use), ctx.lists))
         }
         uses.firstOrNull { it.name() == CapturePrompt.TOOL_ASK }?.let { use ->
-            val q = inputJson(use)["question"]?.toString()?.trim('"').orEmpty()
-            return@withContext AiTurn.Question(q.ifBlank { "Can you add a bit more detail?" })
+            return@withContext CapturePrompt.parseQuestion(inputJson(use))
         }
         if (response.stopReason().orElse(null) == StopReason.MAX_TOKENS) {
             throw AiException("The response was cut off. Try a smaller capture.")

@@ -76,7 +76,7 @@ class AppContainer(private val context: Context) {
 
     private val effects = object : TaskEffects {
         override suspend fun onChanged(task: Task) {
-            if (task.isOpen) alarms.schedule(task) else {
+            if (task.isOpen) alarms.schedule(task, settings.current().nag) else {
                 alarms.cancel(task.id)
                 notifier.cancel(task.id)
             }
@@ -99,7 +99,8 @@ class AppContainer(private val context: Context) {
     val taskService = TaskService(tasks, effects)
 
     suspend fun rescheduleAll() {
-        tasks.openWithReminders().forEach(alarms::schedule)
+        val nag = settings.current().nag
+        tasks.openWithReminders().forEach { alarms.schedule(it, nag) }
         TodayWidget.refresh(context)
     }
 }

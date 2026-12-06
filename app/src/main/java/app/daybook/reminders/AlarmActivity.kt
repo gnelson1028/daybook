@@ -76,7 +76,6 @@ import app.daybook.ui.common.Fmt
 import app.daybook.ui.theme.DaybookTheme
 import app.daybook.ui.theme.Palette
 import app.daybook.ui.theme.listColor
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -89,13 +88,46 @@ import java.time.LocalTime
  */
 class AlarmActivity : ComponentActivity() {
     private data class Request(val taskId: Long, val showSnooze: Boolean, val nonce: Long = System.nanoTime())
-    private val request = MutableStateFlow(Request(-1, false))
+    /** Reminders waiting for an answer, newest first; the card shows the first one. */
+    private val queue = MutableStateFlow<List<Request>>(emptyList())
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        request.value = Request(intent.getLongExtra(AlarmReceiver.EXTRA_TASK_ID, -1), intent.getBooleanExtra(EXTRA_SHOW_SNOOZE, false))
+        push(intent)
         onShown(intent)
+    }
+
+    private fun push(intent: Intent) {
+        val id = intent.getLongExtra(AlarmReceiver.EXTRA_TASK_ID, -1)
+        if (id < 0) return
+        val req = Request(id, intent.getBooleanExtra(EXTRA_SHOW_SNOOZE, false))
+        queue.value = listOf(req) + queue.value.filter { it.taskId != id }
+    }
+
+    /** Adds reminders still waiting in the notification shade, so the card can step through all of them. */
+    private fun addWaiting() {
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        val ids = runCatching { nm.activeNotifications }.getOrDefault(emptyArray())
+            .filter { it.notification.channelId == Channels.REMINDER || it.notification.channelId == Channels.WAITING }
+            .mapNotNull { container.notifier.taskIdOf(it.id) }
+        val known = queue.value.map { it.taskId }.toSet()
+        queue.value = queue.value + ids.filter { it !in known }.distinct().map { Request(it, false) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLongArray(KEY_QUEUE, queue.value.map { it.taskId }.toLongArray())
+    }
+
+    override fun onStart() { super.onStart(); visible = true }
+    override fun onStop() { super.onStop(); visible = false }
+
+    /** This reminder was answered: show the next waiting one, or close. */
+    private fun drop(taskId: Long) {
+        val rest = queue.value.filter { it.taskId != taskId }
+        queue.value = rest
+        if (rest.isEmpty()) finish()
     }
 
     /** Quiets the notification so no banner sits on top of the card. */
@@ -122,17 +154,20 @@ class AlarmActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge()
         val c = container
-        request.value = Request(intent.getLongExtra(AlarmReceiver.EXTRA_TASK_ID, -1), intent.getBooleanExtra(EXTRA_SHOW_SNOOZE, false))
+        savedInstanceState?.getLongArray(KEY_QUEUE)?.let { ids -> queue.value = ids.map { Request(it, false) } }
+        push(intent)
+        addWaiting()
         val themeFlow = c.settings.settings.map { it.theme to it.palette }
         if (savedInstanceState == null) onShown(intent)
 
         lifecycleScope.launch {
-            AlarmEvents.handled.filter { it == request.value.taskId }.collect { finish() }
+            AlarmEvents.handled.collect { drop(it) }
         }
 
         setContent {
             val theme by themeFlow.collectAsState(initial = null)
-            val req by request.collectAsState()
+            val waiting by queue.collectAsState()
+            val req = waiting.firstOrNull() ?: Request(-1, false)
             val taskId = req.taskId
             val task by remember(taskId) { c.tasks.observe(taskId) }.collectAsState(initial = null)
             val lists by c.tasks.observeLists().collectAsState(initial = emptyList())
@@ -142,11 +177,12 @@ class AlarmActivity : ComponentActivity() {
                         task = task,
                         list = lists.firstOrNull { it.id == task?.listId },
                         startWithSnooze = req.showSnooze,
+                        position = if (waiting.size > 1) "1 of ${waiting.size}" else null,
                         onAction = { action, extras -> act(taskId, action, extras) },
                     )
                 }
             }
-            LaunchedEffect(task) { if (task != null && task?.isOpen == false) finish() }
+            LaunchedEffect(task) { task?.let { if (!it.isOpen) drop(it.id) } }
         }
     }
 
@@ -156,11 +192,16 @@ class AlarmActivity : ComponentActivity() {
                 .putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
                 .apply(extras),
         )
-        finish()
+        drop(taskId)
     }
 
     companion object {
         const val EXTRA_SHOW_SNOOZE = "show_snooze"
+        private const val KEY_QUEUE = "queue"
+
+        /** The card is on screen: new reminders join it instead of popping up a banner on top. */
+        @Volatile var visible = false
+            private set
 
         fun intent(context: Context, taskId: Long, showSnooze: Boolean = false) =
             Intent(context, AlarmActivity::class.java)
@@ -175,6 +216,7 @@ private fun ReminderCard(
     task: Task?,
     list: TaskList?,
     startWithSnooze: Boolean,
+    position: String?,
     onAction: (String, Intent.() -> Unit) -> Unit,
 ) {
     // 0 = main buttons, 1 = snooze choices, 2 = pick a time (all inside this one card).
@@ -203,6 +245,16 @@ private fun ReminderCard(
                     ) { Icon(Icons.Rounded.EventAvailable, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary) }
                     Spacer(Modifier.width(10.dp))
                     Text("Daybook", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                    if (position != null) {
+                        Text(
+                            position,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.secondaryContainer)
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Text(Fmt.time(LocalTime.now()), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 

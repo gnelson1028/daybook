@@ -34,6 +34,13 @@ class Converters {
     @TypeConverter
     fun stringToSubtasks(value: String): List<Subtask> =
         if (value.isBlank()) emptyList() else json.decodeFromString(value)
+
+    @TypeConverter
+    fun intsToString(list: List<Int>): String = json.encodeToString(list)
+
+    @TypeConverter
+    fun stringToInts(value: String): List<Int> =
+        if (value.isBlank()) emptyList() else runCatching { json.decodeFromString<List<Int>>(value) }.getOrDefault(emptyList())
 }
 
 @Dao
@@ -59,7 +66,7 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun get(id: Long): Task?
 
-    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND (reminderDays IS NOT NULL OR snoozedUntil IS NOT NULL)")
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND (reminders != '[]' OR constant = 1 OR snoozedUntil IS NOT NULL)")
     suspend fun openWithReminders(): List<Task>
 
     @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueDate IS NOT NULL AND dueTime IS NOT NULL")
@@ -166,7 +173,7 @@ interface EventDao {
 
 @Database(
     entities = [Task::class, TaskList::class, FocusSession::class, CalendarEvent::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
@@ -186,9 +193,21 @@ abstract class DaybookDatabase : RoomDatabase() {
             }
         }
 
+        /** v4: several reminders per task (minutes before), constant reminders, and where a snooze moved it from. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN reminders TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN constant INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN originalDate INTEGER")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN originalTime INTEGER")
+                // "On the day" was "at the task's time"; "N days early" becomes N × 1440 minutes.
+                db.execSQL("UPDATE tasks SET reminders = '[' || (reminderDays * 1440) || ']' WHERE reminderDays IS NOT NULL")
+            }
+        }
+
         fun build(context: Context): DaybookDatabase =
             Room.databaseBuilder(context, DaybookDatabase::class.java, "daybook.db")
-                .addMigrations(MIGRATION_2_3)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         db.execSQL("INSERT INTO lists (id, name, color, sortOrder) VALUES (1, 'Personal', 0, 0)")

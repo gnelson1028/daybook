@@ -11,6 +11,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import app.daybook.data.model.DayParts
+import app.daybook.data.model.NagRule
+import app.daybook.data.model.ReminderDefaults
 
 private val Context.dataStore by preferencesDataStore("settings")
 
@@ -26,6 +30,15 @@ data class Settings(
     /** Name of a [app.daybook.reminders.ReminderSound]. */
     val reminderSound: String = "CHIME",
     val showClosedOnToday: Boolean = true,
+    /** Reminders new tasks start with, overall and per list. */
+    val reminderDefaults: ReminderDefaults = ReminderDefaults(),
+    /** Constant reminders: minutes between alerts, and whether they pause overnight. */
+    val nagMinutes: Int = 10,
+    val nagPauseOvernight: Boolean = true,
+    /** Times for "morning", "afternoon", "tonight"… */
+    val dayParts: DayParts = DayParts(),
+    /** The AI asks which time you mean when you only say "this afternoon" (otherwise uses [dayParts]). */
+    val confirmVagueTimes: Boolean = true,
     val alarmVibrate: Boolean = true,
     val fullScreenPrompted: Boolean = false,
     val aiProvider: AiProvider = AiProvider.CLAUDE,
@@ -43,6 +56,8 @@ data class Settings(
         const val DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
         const val DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
     }
+
+    val nag get() = NagRule(nagMinutes, nagPauseOvernight)
 }
 
 class SettingsStore(private val context: Context) {
@@ -56,6 +71,11 @@ class SettingsStore(private val context: Context) {
         val soundName = stringPreferencesKey("reminder_sound")
         val showClosed = booleanPreferencesKey("show_closed")
         val vibrate = booleanPreferencesKey("vibrate")
+        val reminderDefaults = stringPreferencesKey("reminder_defaults")
+        val nagMinutes = intPreferencesKey("nag_minutes")
+        val nagNight = booleanPreferencesKey("nag_pause_night")
+        val dayParts = stringPreferencesKey("day_parts")
+        val confirmVague = booleanPreferencesKey("confirm_vague")
         val fsPrompted = booleanPreferencesKey("fs_prompted")
         val aiProvider = stringPreferencesKey("ai_provider")
         val claudeModel = stringPreferencesKey("claude_model")
@@ -68,6 +88,8 @@ class SettingsStore(private val context: Context) {
         val gTasksCal = stringPreferencesKey("g_tasks_cal")
         val gShown = stringSetPreferencesKey("g_shown")
     }
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
 
@@ -82,6 +104,11 @@ class SettingsStore(private val context: Context) {
         reminderSound = this[K.soundName] ?: if (this[K.sound] == false) "NONE" else "CHIME",
         showClosedOnToday = this[K.showClosed] ?: true,
         alarmVibrate = this[K.vibrate] ?: true,
+        reminderDefaults = this[K.reminderDefaults]?.let { runCatching { json.decodeFromString<ReminderDefaults>(it) }.getOrNull() } ?: ReminderDefaults(),
+        nagMinutes = this[K.nagMinutes] ?: 10,
+        nagPauseOvernight = this[K.nagNight] ?: true,
+        dayParts = this[K.dayParts]?.let { runCatching { json.decodeFromString<DayParts>(it) }.getOrNull() } ?: DayParts(),
+        confirmVagueTimes = this[K.confirmVague] ?: true,
         fullScreenPrompted = this[K.fsPrompted] ?: false,
         aiProvider = this[K.aiProvider]?.let { runCatching { AiProvider.valueOf(it) }.getOrNull() } ?: AiProvider.CLAUDE,
         claudeModel = this[K.claudeModel]?.takeIf { it.isNotBlank() } ?: Settings.DEFAULT_CLAUDE_MODEL,
@@ -102,6 +129,11 @@ class SettingsStore(private val context: Context) {
     suspend fun setPopupOverApps(v: Boolean) = context.dataStore.edit { it[K.popup] = v }
     suspend fun setReminderSound(v: String) = context.dataStore.edit { it[K.soundName] = v }
     suspend fun setShowClosedOnToday(v: Boolean) = context.dataStore.edit { it[K.showClosed] = v }
+    suspend fun setReminderDefaults(v: ReminderDefaults) = context.dataStore.edit { it[K.reminderDefaults] = json.encodeToString(v) }
+    suspend fun setNagMinutes(v: Int) = context.dataStore.edit { it[K.nagMinutes] = v.coerceIn(1, 240) }
+    suspend fun setNagPauseOvernight(v: Boolean) = context.dataStore.edit { it[K.nagNight] = v }
+    suspend fun setDayParts(v: DayParts) = context.dataStore.edit { it[K.dayParts] = json.encodeToString(v) }
+    suspend fun setConfirmVagueTimes(v: Boolean) = context.dataStore.edit { it[K.confirmVague] = v }
     suspend fun setAlarmVibrate(v: Boolean) = context.dataStore.edit { it[K.vibrate] = v }
     suspend fun setFullScreenPrompted() = context.dataStore.edit { it[K.fsPrompted] = true }
     suspend fun setAiProvider(v: AiProvider) = context.dataStore.edit { it[K.aiProvider] = v.name }

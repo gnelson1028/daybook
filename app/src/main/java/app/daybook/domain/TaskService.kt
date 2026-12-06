@@ -3,7 +3,9 @@ package app.daybook.domain
 import app.daybook.data.model.Task
 import app.daybook.data.model.TaskStatus
 import app.daybook.data.repo.TaskRepository
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** Side effects that follow every task change: alarms, calendar push, widget refresh. */
 interface TaskEffects {
@@ -20,10 +22,11 @@ class TaskService(
 ) {
     suspend fun save(task: Task): Long {
         val prev = if (task.id != 0L) repo.get(task.id) else null
-        // A changed date or time clears any snooze.
+        // A date or time changed by hand clears any snooze (and forgets where a snooze moved it from).
         val clean = (
-            if (prev != null && (prev.dueDate != task.dueDate || prev.dueTime != task.dueTime)) task.copy(snoozedUntil = null)
-            else task
+            if (prev != null && (prev.dueDate != task.dueDate || prev.dueTime != task.dueTime)) {
+                task.copy(snoozedUntil = null, originalDate = null, originalTime = null)
+            } else task
         ).copy(googleEventId = task.googleEventId ?: prev?.googleEventId)
         val id = repo.upsert(clean)
         repo.get(id)?.let { effects.onChanged(it) }
@@ -44,11 +47,15 @@ class TaskService(
     }
 
     private suspend fun spawnNext(task: Task) {
-        val date = task.date ?: return
+        // A snoozed repeat goes back to its usual day and time.
+        val date = task.originalDate?.let(LocalDate::ofEpochDay) ?: task.date ?: return
         val next = Recurrence.nextAfter(date, task.repeat, today().minusDays(1)) ?: return
         val copy = task.copy(
             id = 0,
             dueDate = next.toEpochDay(),
+            dueTime = if (task.originalDate != null || task.originalTime != null) task.originalTime else task.dueTime,
+            originalDate = null,
+            originalTime = null,
             status = TaskStatus.OPEN,
             completedAt = null,
             snoozedUntil = null,
@@ -71,17 +78,39 @@ class TaskService(
 
     suspend fun moveTo(id: Long, date: LocalDate) {
         val task = repo.get(id) ?: return
-        save(task.copy(dueDate = date.toEpochDay(), snoozedUntil = null, status = TaskStatus.OPEN, completedAt = null))
+        // After a snooze moved it, "Tomorrow" means tomorrow at its usual time.
+        val time = if (task.originalDate != null || task.originalTime != null) task.originalTime else task.dueTime
+        save(task.copy(dueDate = date.toEpochDay(), dueTime = time, snoozedUntil = null, status = TaskStatus.OPEN, completedAt = null))
     }
 
     suspend fun snooze(id: Long, minutes: Int = 10) = snoozeUntil(id, System.currentTimeMillis() + minutes * 60_000L)
 
-    /** Remind again at [at] (epoch millis), e.g. "remind me at 2 PM". */
-    suspend fun snoozeUntil(id: Long, at: Long) {
+    /**
+     * Remind again at [at] (epoch millis), e.g. "remind me at 2 PM". Snoozing past the task's start
+     * moves the task itself to that time (so the calendar shows it there); snoozing an early heads-up
+     * reminder (still before the start) only reminds again.
+     */
+    suspend fun snoozeUntil(id: Long, at: Long, zone: ZoneId = ZoneId.systemDefault()) {
         val task = repo.get(id) ?: return
-        val snoozed = task.copy(snoozedUntil = at)
+        val snoozed = snoozedTask(task, at, zone)
         repo.upsert(snoozed)
         effects.onChanged(snoozed)
+    }
+
+    companion object {
+        fun snoozedTask(task: Task, at: Long, zone: ZoneId = ZoneId.systemDefault()): Task {
+            val start = task.startMillis(zone)
+            if (start == null || at <= start) return task.copy(snoozedUntil = at)
+            val moved = Instant.ofEpochMilli(at).atZone(zone).toLocalDateTime()
+            val first = task.originalDate == null && task.originalTime == null
+            return task.copy(
+                dueDate = moved.toLocalDate().toEpochDay(),
+                dueTime = moved.hour * 60 + moved.minute,
+                originalDate = if (first) task.dueDate else task.originalDate,
+                originalTime = if (first) task.dueTime else task.originalTime,
+                snoozedUntil = at,
+            )
+        }
     }
 
     suspend fun toggleSubtask(id: Long, index: Int) {

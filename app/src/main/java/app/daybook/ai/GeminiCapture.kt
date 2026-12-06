@@ -130,8 +130,7 @@ class GeminiCaptureSession(
             return@withContext AiTurn.Tasks(CapturePrompt.parseTasks(call["args"] as? JsonObject ?: JsonObject(emptyMap()), ctx.lists))
         }
         calls.firstOrNull { it.name() == CapturePrompt.TOOL_ASK }?.let { call ->
-            val q = ((call["args"] as? JsonObject)?.get("question") as? JsonPrimitive)?.content.orEmpty()
-            return@withContext AiTurn.Question(q.ifBlank { "Can you add a bit more detail?" })
+            return@withContext CapturePrompt.parseQuestion(call["args"] as? JsonObject)
         }
         val reply = parts.mapNotNull { (it["text"] as? JsonPrimitive)?.content }.joinToString("\n").trim()
         AiTurn.Question(reply.ifBlank { "Can you add a bit more detail?" })

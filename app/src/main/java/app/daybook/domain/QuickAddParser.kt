@@ -1,5 +1,6 @@
 package app.daybook.domain
 
+import app.daybook.data.model.DayParts
 import app.daybook.data.model.Repeat
 import app.daybook.data.model.RepeatType
 import app.daybook.data.model.RepeatUnit
@@ -44,8 +45,20 @@ object QuickAddParser {
     private val rxTime24 = rx("(?:at\\s+|@\\s*)?([01]?\\d|2[0-3])[:h]([0-5]\\d)")
     private val rxAtHour = rx("(?:at|@)\\s*(\\d{1,2})")
     private val rxNoon = rx("(?:at\\s+)?(noon|midday|midnight)")
+    /**
+     * A part of the day. Needs a lead-in word so titles like "Morning run" or "Game night" stay as they are:
+     * "this afternoon", "in the morning", "by tonight", "tomorrow evening", "Friday night", "at night".
+     */
+    private val rxDayPart = rx(
+        "(?:(this|in\\s+the|by\\s+the|by|before|during\\s+the|later\\s+this|at|tomorrow|today|$WEEKDAY)\\s+)(morning|afternoon|evening|night)",
+    )
 
-    fun parse(input: String, today: LocalDate = LocalDate.now(), listNames: List<String> = emptyList()): ParsedTask {
+    fun parse(
+        input: String,
+        today: LocalDate = LocalDate.now(),
+        listNames: List<String> = emptyList(),
+        dayParts: DayParts = DayParts(),
+    ): ParsedTask {
         var text = " $input "
         var date: LocalDate? = null
         var time: LocalTime? = null
@@ -88,6 +101,17 @@ object QuickAddParser {
             true
         }
 
+        // "tomorrow evening": note the evening, leave "tomorrow" for the date rules below.
+        var partTime: LocalTime? = null
+        rxDayPart.find(text)?.let { m ->
+            val lead = m.groupValues[1]
+            val part = m.groupValues.last()
+            if (lead.equals("at", true) && !part.equals("night", true)) return@let
+            partTime = dayParts.of(part)
+            val keep = if (Regex("(?i)tomorrow|today|$WEEKDAY").matches(lead)) " $lead " else " "
+            text = text.replaceRange(m.range, keep).let { " $it " }
+        }
+
         if (date == null) take(rxIso) { m ->
             date = runCatching {
                 LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
@@ -120,7 +144,7 @@ object QuickAddParser {
         if (date == null) take(rxTomorrow) { date = today.plusDays(1); true }
         if (date == null) take(rxToday) { m ->
             date = today
-            if (m.groupValues[1].equals("tonight", true)) time = LocalTime.of(20, 0)
+            if (m.groupValues[1].equals("tonight", true)) partTime = partTime ?: dayParts.of("tonight")
             true
         }
         if (date == null) take(rxNextWeek) { date = today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)); true }
@@ -154,6 +178,9 @@ object QuickAddParser {
             time = LocalTime.of(if (h in 1..7) h + 12 else h, 0)
             true
         }
+
+        // An exact time ("at 3pm") wins over a part of the day.
+        if (time == null) time = partTime
 
         if (time != null && date == null) {
             date = if (time!! > LocalTime.now() || today != LocalDate.now()) today else today.plusDays(1)

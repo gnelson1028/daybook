@@ -17,6 +17,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
+import app.daybook.data.model.ReminderOptions
+import app.daybook.data.prefs.Settings
+import app.daybook.ui.common.CustomReminderDialog
+import app.daybook.ui.common.ReminderChoices
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -95,16 +101,6 @@ import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.TextStyle
 
-private val REMINDER_OPTIONS = listOf<Int?>(null, 0, 1, 2, 3, 7)
-
-fun reminderLabel(days: Int?): String = when (days) {
-    null -> "None"
-    0 -> "On the day"
-    1 -> "1 day early"
-    7 -> "1 week early"
-    else -> "$days days early"
-}
-
 private val REPEAT_OPTIONS = listOf(
     RepeatType.NONE to "None", RepeatType.DAILY to "Daily", RepeatType.WEEKDAYS to "Weekdays",
     RepeatType.WEEKLY to "Weekly", RepeatType.MONTHLY to "Monthly", RepeatType.CUSTOM to "Custom…",
@@ -120,6 +116,7 @@ fun TaskEditorSheet(
     initial: Task,
     lists: List<TaskList>,
     today: LocalDate,
+    settings: Settings,
     onSave: (Task) -> Unit,
     onDelete: ((Task) -> Unit)?,
     onDismiss: () -> Unit,
@@ -134,26 +131,39 @@ fun TaskEditorSheet(
     var listId by remember { mutableStateOf(initial.listId) }
     var repeat by remember { mutableStateOf(initial.repeat) }
     var notes by remember { mutableStateOf(initial.notes) }
-    var reminderDays by remember { mutableStateOf(initial.reminderDays) }
-    // Until chosen by hand, a task with a time gets an on-the-day reminder.
-    var reminderTouched by remember { mutableStateOf(!isNew && (initial.reminderDays != null || initial.time != null)) }
+    var reminders by remember { mutableStateOf(initial.reminders) }
+    var constant by remember { mutableStateOf(initial.constant) }
+    // Until chosen by hand, a task with a time gets the default reminders of its list (Settings).
+    var reminderTouched by remember { mutableStateOf(!isNew && (initial.hasReminder || initial.time != null)) }
+    var showCustomReminder by remember { mutableStateOf(false) }
     val subtasks = remember { mutableStateListOf<Subtask>().apply { addAll(initial.subtasks) } }
     var newSub by remember { mutableStateOf("") }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
 
     val parsed = remember(title, lists, today) {
-        if (isNew) QuickAddParser.parse(title, today, lists.map { it.name }) else null
+        if (isNew) QuickAddParser.parse(title, today, lists.map { it.name }, settings.dayParts) else null
     }
     val effDate = if (!dateTouched && parsed?.date != null) parsed.date else date
     val effTime = if (!timeTouched && parsed?.time != null) parsed.time else time
     val effRepeat = if (repeat.type == RepeatType.NONE && parsed?.repeat != null) parsed.repeat else repeat
     val effList = parsed?.listName?.let { n -> lists.firstOrNull { it.name == n }?.id } ?: listId
-    val effReminder = when {
-        effDate == null -> null
-        reminderTouched -> reminderDays
-        effTime != null -> 0
-        else -> null
+    val preset = settings.reminderDefaults.forList(effList)
+    val effReminders = when {
+        effDate == null -> emptyList()
+        reminderTouched -> reminders
+        effTime != null -> preset.reminders
+        else -> emptyList()
+    }
+    val effConstant = when {
+        effDate == null -> false
+        reminderTouched -> constant
+        effTime != null -> preset.constant
+        else -> false
+    }
+    /** The first change starts from what's shown (the defaults), then becomes the task's own choice. */
+    fun touchReminders() {
+        if (!reminderTouched) { reminders = effReminders; constant = effConstant; reminderTouched = true }
     }
 
     fun build(): Task {
@@ -164,7 +174,8 @@ fun TaskEditorSheet(
             dueTime = effTime?.let { it.hour * 60 + it.minute },
             listId = effList,
             notes = notes.trim(),
-            reminderDays = effReminder,
+            reminders = effReminders.sorted(),
+            constant = effConstant,
             subtasks = subtasks.toList() + listOfNotNull(newSub.trim().takeIf { it.isNotEmpty() }?.let { Subtask(it) }),
         ).withRepeat(effRepeat)
     }
@@ -252,17 +263,21 @@ fun TaskEditorSheet(
                 enabled = effDate != null,
                 value = {
                     Text(
-                        if (effDate == null) "Needs a date"
-                        else reminderLabel(effReminder) + if (effReminder != null) " · " + Fmt.time(effTime ?: Task.DEFAULT_REMINDER_TIME) else "",
+                        if (effDate == null) "Needs a date" else ReminderOptions.summary(effReminders, effConstant),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 200.dp),
                     )
                 },
             ) { close ->
-                REMINDER_OPTIONS.forEach { d ->
-                    DropdownMenuItem(
-                        text = { Text(reminderLabel(d)) },
-                        onClick = { reminderDays = d; reminderTouched = true; close() },
-                    )
-                }
+                ReminderChoices(
+                    selected = effReminders,
+                    constant = effConstant,
+                    onToggle = { m -> touchReminders(); reminders = if (m in reminders) reminders - m else reminders + m },
+                    onConstant = { touchReminders(); constant = it },
+                    onCustom = { showCustomReminder = true; close() },
+                    onNone = { touchReminders(); reminders = emptyList(); constant = false; close() },
+                )
             }
             DropdownRow(
                 icon = Icons.Rounded.Repeat,
@@ -384,6 +399,13 @@ fun TaskEditorSheet(
             },
             dismissButton = { TextButton(onClick = { showDate = false }) { Text("Cancel") } },
         ) { DatePicker(state = state) }
+    }
+
+    if (showCustomReminder) {
+        CustomReminderDialog(
+            onDismiss = { showCustomReminder = false },
+            onAdd = { m -> touchReminders(); reminders = (reminders + m).distinct() },
+        )
     }
 
     if (showTime) {

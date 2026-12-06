@@ -34,7 +34,10 @@ class AlarmReceiver : BroadcastReceiver() {
             val c = context.container
             val task = c.tasks.get(id) ?: return@goAsync
             if (!task.isOpen) return@goAsync
-            c.notifier.show(task, c.settings.current())
+            val settings = c.settings.current()
+            c.notifier.show(task, settings)
+            // Set the next one: a later reminder, or the next nudge of a constant reminder.
+            c.alarms.schedule(task, settings.nag)
             kotlinx.coroutines.delay(2_500) // let the short sound finish before the receiver ends
         }
     }

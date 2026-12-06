@@ -67,6 +67,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -89,6 +91,7 @@ import app.daybook.ai.AiTurn
 import app.daybook.ai.CaptureInput
 import app.daybook.ai.DraftTask
 import app.daybook.data.model.Task
+import app.daybook.data.model.ReminderDefaults
 import app.daybook.data.model.TaskList
 import app.daybook.domain.Recurrence
 import app.daybook.ui.common.Dot
@@ -103,7 +106,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 
-data class ChatLine(val fromUser: Boolean, val text: String)
+data class ChatLine(val fromUser: Boolean, val text: String, val options: List<String> = emptyList())
 
 /** State holder for one AI capture: listening, the conversation, follow-up questions, and the result. */
 class CaptureController(private val c: AppContainer, private val scope: CoroutineScope) {
@@ -118,6 +121,9 @@ class CaptureController(private val c: AppContainer, private val scope: Coroutin
 
     /** Called after voice tasks were added directly, with their ids (for Undo). */
     var onSaved: (ids: List<Long>, tasks: List<DraftTask>) -> Unit = { _, _ -> }
+
+    /** The user's settings (default reminders, times of day) for the review screen's editor. */
+    val settings = c.settings.settings
 
     private var session: AiCaptureSession? = null
     private var job: Job? = null
@@ -167,7 +173,7 @@ class CaptureController(private val c: AppContainer, private val scope: Coroutin
         job = scope.launch {
             try {
                 when (val turn = withContext(Dispatchers.IO) { block() }) {
-                    is AiTurn.Question -> { lines = lines + ChatLine(false, turn.text); awaitingAnswer = true }
+                    is AiTurn.Question -> { lines = lines + ChatLine(false, turn.text, turn.options); awaitingAnswer = true }
                     is AiTurn.Tasks -> when {
                         turn.tasks.isEmpty() -> {
                             lines = lines + ChatLine(false, "I didn't catch a task. What should I add?")
@@ -175,7 +181,7 @@ class CaptureController(private val c: AppContainer, private val scope: Coroutin
                         }
                         autoSave -> {
                             val lists = c.tasks.lists()
-                            val ids = save(turn.tasks, lists)
+                            val ids = save(turn.tasks, lists, c.settings.current().reminderDefaults)
                             val tasks = turn.tasks
                             close()
                             onSaved(ids, tasks)
@@ -202,43 +208,59 @@ class CaptureController(private val c: AppContainer, private val scope: Coroutin
         error = null; drafts = null; active = false; listening = false
     }
 
-    private suspend fun save(tasks: List<DraftTask>, lists: List<TaskList>): List<Long> {
+    private suspend fun save(tasks: List<DraftTask>, lists: List<TaskList>, defaults: ReminderDefaults): List<Long> {
         val default = lists.firstOrNull()?.id ?: 1L
-        return tasks.map { d -> c.taskService.save(d.toTask(lists, default)) }
+        return tasks.map { d -> c.taskService.save(d.toTask(lists, default, defaults)) }
     }
 
     suspend fun saveAll(tasks: List<DraftTask>, lists: List<TaskList>) {
-        save(tasks, lists)
+        save(tasks, lists, c.settings.current().reminderDefaults)
         close()
     }
 }
 
-fun DraftTask.toTask(lists: List<TaskList>, default: Long) = Task(
-    title = title,
-    dueDate = date?.toEpochDay(),
-    dueTime = time?.let { it.hour * 60 + it.minute },
-    notes = notes,
-    listId = list?.let { n -> lists.firstOrNull { it.name.equals(n, true) }?.id } ?: default,
-    subtasks = subtasks.map { app.daybook.data.model.Subtask(it) },
-    reminderDays = when {
-        noReminder || date == null -> null
-        reminderDays != null -> reminderDays
-        time != null -> 0
-        else -> null
-    },
-).withRepeat(repeat)
+/**
+ * The user's words win for this task; anything they didn't mention comes from their default
+ * reminders for the task's list. Like a task typed by hand, only a task with a time gets the
+ * defaults; one with just a date is reminded only when asked.
+ */
+fun DraftTask.toTask(lists: List<TaskList>, default: Long, defaults: ReminderDefaults): Task {
+    val listId = list?.let { n -> lists.firstOrNull { it.name.equals(n, true) }?.id } ?: default
+    val preset = defaults.forList(listId)
+    val off = noReminder || date == null
+    return Task(
+        title = title,
+        dueDate = date?.toEpochDay(),
+        dueTime = time?.let { it.hour * 60 + it.minute },
+        notes = notes,
+        listId = listId,
+        subtasks = subtasks.map { app.daybook.data.model.Subtask(it) },
+        reminders = when {
+            off -> emptyList()
+            reminders != null -> reminders
+            time != null -> preset.reminders
+            else -> emptyList()
+        },
+        constant = when {
+            off -> false
+            constant != null -> constant
+            time != null -> preset.constant
+            else -> false
+        },
+    ).withRepeat(repeat)
+}
 
 fun Task.toDraft(lists: List<TaskList>) = DraftTask(
     title = title, date = date, time = time, notes = notes,
     list = lists.firstOrNull { it.id == listId }?.name, repeat = repeat, subtasks = subtasks.map { it.text },
-    reminderDays = reminderDays, noReminder = reminderDays == null,
+    reminders = reminders, constant = constant, noReminder = !hasReminder,
 )
 
 /**
  * The capture sheet: records your voice with a live transcript, then adds the tasks.
  * It only turns into a chat when the AI needs to ask something; you can answer by voice or typing.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CaptureChatSheet(ctrl: CaptureController) {
     if (!ctrl.active || ctrl.drafts != null) return
@@ -328,7 +350,24 @@ fun CaptureChatSheet(ctrl: CaptureController) {
                 // --- Sent: working, or a short chat when the AI needs to ask ---
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ctrl.lines.forEach { line -> Bubble(line) }
+                    ctrl.lines.forEachIndexed { i, line ->
+                        Bubble(line)
+                        // Tappable answers under the AI's latest question.
+                        if (!line.fromUser && line.options.isNotEmpty() && ctrl.awaitingAnswer && i == ctrl.lines.lastIndex) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                line.options.forEach { option ->
+                                    SuggestionChip(
+                                        onClick = {
+                                            if (replyMic) { recorder.stop(); replyMic = false }
+                                            reply = ""
+                                            ctrl.answer(option)
+                                        },
+                                        label = { Text(option) },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 if (ctrl.working) {
                     VoiceOrb(level = 0f, active = false, thinking = true, modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp))
@@ -417,6 +456,7 @@ fun VoiceOrb(level: Float, active: Boolean, modifier: Modifier = Modifier, think
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureReview(ctrl: CaptureController, lists: List<TaskList>, today: LocalDate, scope: CoroutineScope) {
+    val settings by ctrl.settings.collectAsState(initial = app.daybook.data.prefs.Settings())
     val drafts = ctrl.drafts ?: return
     var editing by remember { mutableStateOf<Int?>(null) }
     Dialog(onDismissRequest = { ctrl.close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -473,9 +513,10 @@ fun CaptureReview(ctrl: CaptureController, lists: List<TaskList>, today: LocalDa
             val d = drafts.getOrNull(i)
             if (d != null) {
                 TaskEditorSheet(
-                    initial = d.toTask(lists, lists.firstOrNull()?.id ?: 1),
+                    initial = d.toTask(lists, lists.firstOrNull()?.id ?: 1, settings.reminderDefaults),
                     lists = lists,
                     today = today,
+                    settings = settings,
                     onSave = { t ->
                         ctrl.drafts = drafts.toMutableList().also { it[i] = t.toDraft(lists) }
                         editing = null

@@ -5,21 +5,24 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import app.daybook.data.model.NagRule
+import app.daybook.data.model.ReminderPlan
 import app.daybook.data.model.Task
 
-/** Exact alarms for task reminders. One alarm per task, keyed by task id. */
+/**
+ * Exact alarms for task reminders. One alarm per task, keyed by task id, always set for the task's
+ * next alert ([ReminderPlan]); after it fires the receiver sets the following one.
+ */
 class AlarmScheduler(private val context: Context) {
     private val am = context.getSystemService(AlarmManager::class.java)
 
     fun canScheduleExact(): Boolean = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
 
-    fun triggerAt(task: Task): Long? {
-        if (!task.isOpen) return null
-        return task.snoozedUntil ?: task.reminderMillis()
-    }
+    fun triggerAt(task: Task, nag: NagRule, now: Long = System.currentTimeMillis()): Long? =
+        ReminderPlan.next(task, now, nag)
 
-    fun schedule(task: Task) {
-        val at = triggerAt(task)
+    fun schedule(task: Task, nag: NagRule) {
+        val at = triggerAt(task, nag)
         val pi = pending(task.id, create = true)!!
         am.cancel(pi)
         if (at == null || at <= System.currentTimeMillis()) return
