@@ -29,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -244,6 +245,18 @@ fun CaptureChatSheet(ctrl: CaptureController) {
     val context = LocalContext.current
     val recorder = remember { SpeechRecorder(context) }
     DisposableEffect(Unit) { onDispose { recorder.stop() } }
+    var reply by remember { mutableStateOf("") }
+    var replyMic by remember { mutableStateOf(false) }
+    // If the phone's speech service gives up after hearing something, carry on with what it heard.
+    recorder.onGaveUp = { heard ->
+        if (ctrl.listening) ctrl.send(heard) else if (replyMic) { reply = heard; replyMic = false }
+    }
+    // Keep the screen awake while listening.
+    val view = LocalView.current
+    DisposableEffect(recorder.listening) {
+        view.keepScreenOn = recorder.listening
+        onDispose { view.keepScreenOn = false }
+    }
     LaunchedEffect(ctrl.listening) {
         if (!ctrl.listening) return@LaunchedEffect
         recorder.start()
@@ -255,8 +268,6 @@ fun CaptureChatSheet(ctrl: CaptureController) {
             }
         }
     }
-    var reply by remember { mutableStateOf("") }
-    var replyMic by remember { mutableStateOf(false) }
     fun close() { recorder.stop(); ctrl.close() }
 
     ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

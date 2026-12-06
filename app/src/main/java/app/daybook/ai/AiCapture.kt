@@ -63,7 +63,8 @@ object CapturePrompt {
             You add tasks and reminders to the user's personal task app from what they say (or a photo of notes).
             Today is $day and the time is ${ctx.now}. Resolve relative dates ("tomorrow", "next Friday", "the 12th")
             to absolute YYYY-MM-DD dates and times to 24-hour HH:MM.
-            Lists available: ${ctx.lists.joinToString(", ")}. Pick the best fit; default to ${ctx.lists.firstOrNull() ?: "Personal"}.
+            Lists available: ${ctx.lists.joinToString(", ")}. If the user names a list ("put it in Work"), use exactly that list;
+            otherwise pick the best fit, defaulting to ${ctx.lists.firstOrNull() ?: "Personal"}.
 
             Act, don't interview. Call $TOOL_SAVE straight away with every task you heard, choosing sensible defaults:
             - No date given: use today if the time (or a reminder) is still ahead today, otherwise tomorrow.
