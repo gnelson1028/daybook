@@ -39,6 +39,7 @@ class DaybookApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         Channels.create(this)
+        app.daybook.ui.ai.restoreNotificationSounds(this)
         container.scope.launch {
             container.rescheduleAll()
             if (container.settings.current().googleSync) container.calendarSync.enqueueRefresh()

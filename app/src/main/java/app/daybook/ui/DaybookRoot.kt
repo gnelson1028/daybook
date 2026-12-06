@@ -82,6 +82,11 @@ import app.daybook.AppContainer
 import app.daybook.ai.CaptureInput
 import app.daybook.ui.common.Fmt
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.key
 import androidx.compose.material3.SnackbarResult
 import app.daybook.data.model.Task
 import app.daybook.data.prefs.Settings
@@ -170,7 +175,7 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
                 val d = tasks[0]
                 listOfNotNull("Added “${d.title}”", d.date?.let { Fmt.relative(it, today) }, d.time?.let(Fmt::time)).joinToString(" · ")
             } else "Added ${tasks.size} tasks"
-            val res = snackbar.showSnackbar(msg, actionLabel = "Undo", duration = SnackbarDuration.Long)
+            val res = snackbar.showSnackbar(msg, actionLabel = "Undo", duration = SnackbarDuration.Short)
             if (res == SnackbarResult.ActionPerformed) ids.forEach { c.taskService.delete(it) }
         }
     }
@@ -209,7 +214,18 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
     val updateReady = update is UpdateState.Available || update is UpdateState.Downloading
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            // Swipe sideways to dismiss.
+            SnackbarHost(snackbar) { data ->
+                key(data) {
+                    val swipe = rememberSwipeToDismissBoxState()
+                    LaunchedEffect(swipe.currentValue) {
+                        if (swipe.currentValue != SwipeToDismissBoxValue.Settled) data.dismiss()
+                    }
+                    SwipeToDismissBox(swipe, backgroundContent = {}) { Snackbar(data) }
+                }
+            }
+        },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 DESTS.forEachIndexed { i, d ->

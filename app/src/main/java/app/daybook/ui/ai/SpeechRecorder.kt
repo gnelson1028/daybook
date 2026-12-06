@@ -49,6 +49,7 @@ class SpeechRecorder(private val context: Context) {
     private var mode = Mode.RESTARTING
     private val continuous get() = mode != Mode.RESTARTING
     private val handler = Handler(Looper.getMainLooper())
+    private val beeps = BeepMuter(context)
 
     private fun supportsContinuous() =
         Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
@@ -64,7 +65,7 @@ class SpeechRecorder(private val context: Context) {
         }
         wanted = true
         listening = true
-        listen()
+        listen() // the first start sound plays normally
     }
 
     /** Stops listening and returns everything heard. */
@@ -76,6 +77,7 @@ class SpeechRecorder(private val context: Context) {
         partial = ""
         level = 0f
         release()
+        beeps.restoreSoon()
         return committed.trim()
     }
 
@@ -112,6 +114,8 @@ class SpeechRecorder(private val context: Context) {
     private fun again(delayMs: Long = 120) {
         if (!wanted) return
         partial = ""
+        // Restarting makes the speech service beep again: keep those quiet until recording ends.
+        beeps.mute()
         handler.postDelayed({ if (wanted) listen() }, delayMs)
     }
 
@@ -187,3 +191,45 @@ class SpeechRecorder(private val context: Context) {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 }
+
+/**
+ * The phone's speech service plays its beeps as notification sounds. While Daybook restarts listening
+ * after each pause it mutes notification sounds, and turns them back on when recording ends (or the
+ * next time the app starts, in case it was closed mid-recording).
+ */
+private class BeepMuter(context: Context) {
+    private val audio = context.getSystemService(android.media.AudioManager::class.java)
+    private val prefs = context.getSharedPreferences("speech", Context.MODE_PRIVATE)
+    private val handler = Handler(Looper.getMainLooper())
+
+    fun mute() {
+        handler.removeCallbacksAndMessages(null)
+        if (prefs.getBoolean(KEY, false)) return
+        val stream = android.media.AudioManager.STREAM_NOTIFICATION
+        if (audio.isStreamMute(stream)) return // already silent: nothing to undo later
+        runCatching {
+            audio.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_MUTE, 0)
+            prefs.edit().putBoolean(KEY, true).apply()
+        }
+    }
+
+    /** Waits a moment so the closing beep stays quiet too, then restores notification sounds. */
+    fun restoreSoon() {
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed({ restoreNotificationSounds(audio, prefs) }, 900)
+    }
+}
+
+private const val KEY = "notif_muted"
+
+private fun restoreNotificationSounds(audio: android.media.AudioManager, prefs: android.content.SharedPreferences) {
+    if (!prefs.getBoolean(KEY, false)) return
+    runCatching { audio.adjustStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.ADJUST_UNMUTE, 0) }
+    prefs.edit().putBoolean(KEY, false).apply()
+}
+
+/** Turns notification sounds back on if Daybook was closed while recording. */
+fun restoreNotificationSounds(context: Context) = restoreNotificationSounds(
+    context.getSystemService(android.media.AudioManager::class.java),
+    context.getSharedPreferences("speech", Context.MODE_PRIVATE),
+)

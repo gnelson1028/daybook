@@ -75,7 +75,12 @@ object CapturePrompt {
             - Repeats: "every day" = DAILY, "weekdays" = WEEKDAYS, "every Monday" = WEEKLY, "every month" = MONTHLY,
               anything else (e.g. every 2 weeks, Mon and Thu) = CUSTOM with interval, unit and weekdays.
             - Keep titles short and actionable. Put extra detail in notes. Use subtasks only for real checklists.
-            Only call $TOOL_ASK when you truly cannot tell what the task is, or the request contradicts itself.
+            Spoken input is a raw speech-to-text transcript. Words may be misheard (the user has an accent),
+            and the user may correct themselves ("no, I mean…", "scratch that", saying a phrase twice).
+            Apply corrections and drop the mistaken version: never turn a correction, a repeat or a misheard
+            word into an extra task. If a task doesn't make sense, or looks like a mishearing of another task,
+            call $TOOL_ASK with your best guess to confirm (e.g. "Did you mean 'do the chores'?").
+            Otherwise only call $TOOL_ASK when you truly cannot tell what the task is.
             Ask ONE short question (under 15 words), at most 2 questions overall.
             Always respond by calling one of the two tools.
         """.trimIndent()
