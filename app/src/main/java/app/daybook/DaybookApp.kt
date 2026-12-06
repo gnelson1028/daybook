@@ -71,6 +71,7 @@ class AppContainer(private val context: Context) {
     val focusTimer = FocusTimer(context, focusRepo, settings, alarms)
     val backup = BackupManager(tasks, focusRepo)
     val ai by lazy { AiCaptureService(settings, secrets, http) }
+    val updater = app.daybook.update.Updater(context, http)
 
     private val effects = object : TaskEffects {
         override suspend fun onChanged(task: Task) {

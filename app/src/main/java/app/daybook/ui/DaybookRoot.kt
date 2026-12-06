@@ -74,6 +74,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import app.daybook.update.UpdateState
 import app.daybook.AppContainer
 import app.daybook.ai.CaptureInput
 import app.daybook.data.model.Task
@@ -188,6 +193,11 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
         runCatching { camera.launch(uri) }.onFailure { scope.launch { snackbar.showSnackbar("No camera app") } }
     }
 
+    // Look for a new version whenever the app comes to the front (at most every few hours).
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { c.updater.check() } }
+    val update by c.updater.state.collectAsStateWithLifecycle()
+    val updateReady = update is UpdateState.Available || update is UpdateState.Downloading
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
@@ -196,7 +206,11 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
                     NavigationBarItem(
                         selected = tab == i,
                         onClick = { tab = i },
-                        icon = { Icon(d.icon, d.label) },
+                        icon = {
+                            if (i == DESTS.lastIndex && updateReady) {
+                                BadgedBox(badge = { Badge() }) { Icon(d.icon, d.label) }
+                            } else Icon(d.icon, d.label)
+                        },
                         alwaysShowLabel = false,
                         label = { Text(d.label) },
                     )

@@ -57,6 +57,10 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.rounded.SystemUpdate
+import app.daybook.update.UpdateState
 import androidx.compose.material.icons.rounded.ExpandMore
 import app.daybook.reminders.ReminderAlert
 import app.daybook.reminders.ReminderSound
@@ -137,8 +141,108 @@ fun SettingsScreen(c: AppContainer, settings: Settings, contentPadding: PaddingV
 @Composable
 private fun General(c: AppContainer, s: Settings) {
     val scope = rememberCoroutineScope()
+    UpdateCard(c)
     SwitchRow("Overdue at top", s.overdueOnTop) { scope.launch { c.settings.setOverdueOnTop(it) } }
     SwitchRow("Show completed & won't do on Today", s.showClosedOnToday) { scope.launch { c.settings.setShowClosedOnToday(it) } }
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    VersionRow(c)
+}
+
+/** Shown at the top of General when a newer version is on the releases page. */
+@Composable
+private fun UpdateCard(c: AppContainer) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by c.updater.state.collectAsStateWithLifecycle()
+    val info = when (val st = state) {
+        is UpdateState.Available -> st.info
+        is UpdateState.Downloading -> st.info
+        is UpdateState.Failed -> st.info
+        else -> null
+    } ?: return
+    var needsPermission by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (needsPermission && c.updater.canInstall()) needsPermission = false }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Update available · ${info.versionName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            if (info.notes.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(info.notes, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.height(14.dp))
+            val st = state
+            when {
+                st is UpdateState.Downloading -> {
+                    LinearProgressIndicator(progress = { st.progress }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                    Text("Downloading… ${(st.progress * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+                }
+                needsPermission -> {
+                    Text(
+                        "Allow Daybook to install updates, then come back.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = { context.startActivity(c.updater.openInstallPermission()) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Open setting")
+                    }
+                }
+                else -> {
+                    if (st is UpdateState.Failed) {
+                        Text(st.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Button(
+                        onClick = {
+                            if (!c.updater.canInstall()) {
+                                needsPermission = true
+                            } else scope.launch {
+                                c.updater.download(info)?.let { intent -> runCatching { context.startActivity(intent) } }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Update") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionRow(c: AppContainer) {
+    val scope = rememberCoroutineScope()
+    val state by c.updater.state.collectAsStateWithLifecycle()
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Version ${c.updater.currentVersionName}", style = MaterialTheme.typography.bodyLarge)
+            val sub = when (state) {
+                UpdateState.Checking -> "Checking…"
+                UpdateState.UpToDate -> "Up to date"
+                is UpdateState.Failed -> (state as UpdateState.Failed).message
+                else -> null
+            }
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(onClick = { scope.launch { c.updater.check(force = true) } }) { Text("Check for updates") }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
