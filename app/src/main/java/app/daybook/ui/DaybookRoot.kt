@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
@@ -36,7 +37,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -101,7 +101,7 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Task?>(null) }
     var currentList by rememberSaveable { mutableLongStateOf(1L) }
-    var photoChoice by remember { mutableStateOf(false) }
+    var addChoice by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val lists by c.tasks.observeLists().collectAsStateWithLifecycle(emptyList())
     val capture = remember { CaptureController(c, scope) }
@@ -120,6 +120,7 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
             reopen = { t -> scope.launch { c.taskService.reopen(t.id) } },
             wontDo = { t -> scope.launch { c.taskService.wontDo(t.id) } },
             tomorrow = { t -> scope.launch { c.taskService.moveToTomorrow(t.id) } },
+            reorder = { ids -> scope.launch { c.taskService.reorder(ids) } },
         )
     }
 
@@ -186,20 +187,10 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
         },
         floatingActionButton = {
             if (tab in 0..2) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SmallFloatingActionButton(
-                        onClick = ::startSpeech,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ) { Icon(Icons.Rounded.Mic, "Voice capture") }
-                    SmallFloatingActionButton(
-                        onClick = { photoChoice = true },
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ) { Icon(Icons.Rounded.CameraAlt, "Photo capture") }
-                    FloatingActionButton(
-                        onClick = { if (tab == 2) newTask(null, null, currentList) else newTask() },
-                        shape = RoundedCornerShape(18.dp),
-                    ) { Icon(Icons.Rounded.Add, "Add task") }
-                }
+                FloatingActionButton(
+                    onClick = { addChoice = true },
+                    shape = RoundedCornerShape(18.dp),
+                ) { Icon(Icons.Rounded.Add, "Add task") }
             }
         },
     ) { padding ->
@@ -223,29 +214,24 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
         )
     }
 
-    if (photoChoice) {
-        ModalBottomSheet(onDismissRequest = { photoChoice = false }) {
-            Row(
+    if (addChoice) {
+        ModalBottomSheet(onDismissRequest = { addChoice = false }) {
+            Column(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp).navigationBarsPadding(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                FilledTonalButton(
-                    onClick = { photoChoice = false; startCamera() },
-                    modifier = Modifier.weight(1f).height(72.dp), shape = RoundedCornerShape(18.dp),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.CameraAlt, null); Spacer(Modifier.height(4.dp)); Text("Camera")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AddOption(Icons.Rounded.Keyboard, "Type", Modifier.weight(1f)) {
+                        addChoice = false
+                        if (tab == 2) newTask(null, null, currentList) else newTask()
                     }
+                    AddOption(Icons.Rounded.Mic, "Voice", Modifier.weight(1f)) { addChoice = false; startSpeech() }
                 }
-                FilledTonalButton(
-                    onClick = {
-                        photoChoice = false
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AddOption(Icons.Rounded.CameraAlt, "Camera", Modifier.weight(1f)) { addChoice = false; startCamera() }
+                    AddOption(Icons.Rounded.PhotoLibrary, "Photos", Modifier.weight(1f)) {
+                        addChoice = false
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    modifier = Modifier.weight(1f).height(72.dp), shape = RoundedCornerShape(18.dp),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.PhotoLibrary, null); Spacer(Modifier.height(4.dp)); Text("Photos")
                     }
                 }
             }
@@ -256,3 +242,14 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
     CaptureReview(capture, lists, today, scope)
 }
 
+
+@Composable
+private fun AddOption(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, modifier = modifier.height(88.dp), shape = RoundedCornerShape(20.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, Modifier.size(28.dp))
+            Spacer(Modifier.height(6.dp))
+            Text(label)
+        }
+    }
+}

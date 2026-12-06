@@ -42,6 +42,10 @@ import app.daybook.ui.common.SectionHeader
 import app.daybook.ui.common.SwipeTaskRow
 import app.daybook.ui.common.TaskActions
 import app.daybook.ui.common.agenda
+import app.daybook.ui.common.SectionOrder
+import app.daybook.ui.common.reorderableTasks
+import androidx.compose.foundation.lazy.rememberLazyListState
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import app.daybook.ui.common.startMillis
 import app.daybook.ui.theme.Overdue
 import java.time.LocalDate
@@ -68,10 +72,20 @@ fun TodayScreen(
 
     val openToday = todays.filter { it.isOpen }
     val closedToday = todays.filter { !it.isOpen }.sortedByDescending { it.completedAt ?: 0 }
-    val todayAgenda = remember(openToday, events, today) { agenda(openToday, events, today) }
+    val todayEvents = remember(events, today) {
+        agenda(emptyList(), events, today).filterIsInstance<AgendaItem.E>()
+    }
+
+    val listState = rememberLazyListState()
+    val order = remember { SectionOrder() }
+    val reorderState = rememberReorderableLazyListState(listState) { from, to -> order.move(from.key, to.key) }
+    val row: @Composable (app.daybook.data.model.Task, Modifier) -> Unit = { t, m ->
+        SwipeTaskRow(t, lists[t.listId], today, actions, m)
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(
             start = 16.dp, end = 16.dp,
             top = contentPadding.calculateTopPadding() + 12.dp,
@@ -93,19 +107,13 @@ fun TodayScreen(
         fun overdueSection() {
             if (overdue.isEmpty()) return
             item(key = "overdue_h") { SectionHeader("Overdue · ${overdue.size}", color = Overdue) }
-            items(overdue, key = { "o${it.id}" }) { t ->
-                SwipeTaskRow(t, lists[t.listId], today, actions, Modifier.animateItem())
-            }
+            reorderableTasks("overdue", order.view("overdue", overdue), reorderState, order, actions.reorder, row)
         }
 
         if (settings.overdueOnTop) overdueSection()
 
-        items(todayAgenda, key = { it.key }) { item ->
-            when (item) {
-                is AgendaItem.T -> SwipeTaskRow(item.task, lists[item.task.listId], today, actions, Modifier.animateItem())
-                is AgendaItem.E -> EventRow(item.event, Modifier.animateItem())
-            }
-        }
+        items(todayEvents, key = { it.key }) { e -> EventRow(e.event, Modifier.animateItem()) }
+        reorderableTasks("today", order.view("today", openToday), reorderState, order, actions.reorder, row)
 
         item(key = "strip") {
             WeekStrip(
@@ -122,14 +130,11 @@ fun TodayScreen(
         }
 
         selectedDay?.let(LocalDate::ofEpochDay)?.let { day ->
-            val dayAgenda = agenda(week.filter { it.dueDate == day.toEpochDay() && it.isOpen }, events, day)
+            val dayTasks = week.filter { it.dueDate == day.toEpochDay() && it.isOpen }
+            val dayEvents = agenda(emptyList(), events, day).filterIsInstance<AgendaItem.E>()
             item(key = "sel_h") { SectionHeader(Fmt.relative(day, today)) }
-            items(dayAgenda, key = { "s" + it.key }) { item ->
-                when (item) {
-                    is AgendaItem.T -> SwipeTaskRow(item.task, lists[item.task.listId], today, actions, Modifier.animateItem())
-                    is AgendaItem.E -> EventRow(item.event, Modifier.animateItem())
-                }
-            }
+            items(dayEvents, key = { "s" + it.key }) { e -> EventRow(e.event, Modifier.animateItem()) }
+            reorderableTasks("day$day", order.view("day$day", dayTasks), reorderState, order, actions.reorder, row)
         }
 
         if (!settings.overdueOnTop) overdueSection()

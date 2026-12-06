@@ -53,10 +53,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.daybook.AppContainer
 import app.daybook.data.model.TaskList
 import app.daybook.ui.common.Dot
+import app.daybook.ui.common.ListDialog
 import app.daybook.ui.common.Fmt
 import app.daybook.ui.common.SectionHeader
 import app.daybook.ui.common.SwipeTaskRow
 import app.daybook.ui.common.TaskActions
+import app.daybook.ui.common.SectionOrder
+import app.daybook.ui.common.reorderableTasks
+import androidx.compose.foundation.lazy.rememberLazyListState
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import app.daybook.ui.theme.ListColors
 import app.daybook.ui.theme.Overdue
 import app.daybook.ui.theme.listColor
@@ -156,22 +161,30 @@ private fun ListPage(
     val undated = open.filter { it.date == null }
     val closed = tasks.filter { !it.isOpen }.sortedByDescending { it.completedAt ?: 0 }
 
+    val listState = rememberLazyListState()
+    val order = remember(list.id) { SectionOrder() }
+    val reorderState = rememberReorderableLazyListState(listState) { from, to -> order.move(from.key, to.key) }
+    val row: @Composable (app.daybook.data.model.Task, Modifier) -> Unit = { t, m ->
+        SwipeTaskRow(t, lists[t.listId], today, actions, m)
+    }
+
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = contentPadding.calculateBottomPadding() + 96.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (overdue.isNotEmpty()) {
             item(key = "oh") { SectionHeader("Overdue", color = Overdue) }
-            items(overdue, key = { it.id }) { SwipeTaskRow(it, lists[it.listId], today, actions, Modifier.animateItem()) }
+            reorderableTasks("overdue", order.view("overdue", overdue), reorderState, order, actions.reorder, row)
         }
         upcoming.forEach { (date, ts) ->
             item(key = "d$date") { SectionHeader(Fmt.relative(date, today)) }
-            items(ts, key = { it.id }) { SwipeTaskRow(it, lists[it.listId], today, actions, Modifier.animateItem()) }
+            reorderableTasks("d$date", order.view("d$date", ts), reorderState, order, actions.reorder, row)
         }
         if (undated.isNotEmpty()) {
             item(key = "nh") { SectionHeader("No date") }
-            items(undated, key = { it.id }) { SwipeTaskRow(it, lists[it.listId], today, actions, Modifier.animateItem()) }
+            reorderableTasks("none", order.view("none", undated), reorderState, order, actions.reorder, row)
         }
         if (closed.isNotEmpty()) {
             item(key = "ch") {
@@ -187,47 +200,3 @@ private fun ListPage(
         }
     }
 }
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ListDialog(
-    list: TaskList?,
-    canDelete: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (String, Int) -> Unit,
-    onDelete: () -> Unit,
-) {
-    var name by remember { mutableStateOf(list?.name.orEmpty()) }
-    var color by remember { mutableStateOf(list?.color ?: 0) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (list == null) "New list" else "Edit list") },
-        text = {
-            Column {
-                OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("Name") })
-                Spacer(Modifier.height(16.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ListColors.indices.forEach { i ->
-                        IconButton(
-                            onClick = { color = i },
-                            modifier = Modifier.size(36.dp).clip(CircleShape),
-                        ) {
-                            Dot(listColor(i), 32.dp)
-                            if (color == i) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-                if (canDelete) {
-                    Spacer(Modifier.height(12.dp))
-                    TextButton(onClick = { if (confirmDelete) onDelete() else confirmDelete = true }) {
-                        Text(if (confirmDelete) "Tap again to delete" else "Delete list", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(name.trim(), color) }, enabled = name.isNotBlank()) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-

@@ -83,6 +83,8 @@ class AppContainer(private val context: Context) {
             TodayWidget.refresh(context)
         }
 
+        override suspend fun onReordered() = TodayWidget.refresh(context)
+
         override suspend fun onDeleted(task: Task) {
             alarms.cancel(task.id)
             notifier.cancel(task.id)

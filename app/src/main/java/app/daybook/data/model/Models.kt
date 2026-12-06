@@ -54,6 +54,8 @@ data class Task(
     val reminder: Boolean = true,
     val snoozedUntil: Long? = null,
     val googleEventId: String? = null,
+    /** Manual order (priority) set by dragging; null = after ordered tasks, by time. */
+    val position: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
 ) {

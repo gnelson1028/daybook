@@ -9,6 +9,7 @@ import java.time.LocalDate
 interface TaskEffects {
     suspend fun onChanged(task: Task)
     suspend fun onDeleted(task: Task)
+    suspend fun onReordered() {}
 }
 
 /** All task mutations go through here so reminders, sync and the widget stay consistent. */
@@ -86,6 +87,12 @@ class TaskService(
         if (index !in subs.indices) return
         subs[index] = subs[index].copy(done = !subs[index].done)
         repo.upsert(task.copy(subtasks = subs))
+    }
+
+    /** Drag-to-reorder: the first id is the highest priority. */
+    suspend fun reorder(ids: List<Long>) {
+        repo.setOrder(ids)
+        effects.onReordered()
     }
 
     suspend fun delete(id: Long) {

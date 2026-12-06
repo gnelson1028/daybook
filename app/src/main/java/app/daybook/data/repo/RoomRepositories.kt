@@ -27,10 +27,12 @@ class RoomTaskRepository(private val db: DaybookDatabase) : TaskRepository {
         return if (task.id == 0L) tasks.insert(stamped) else { tasks.upsert(stamped); task.id }
     }
     override suspend fun setGoogleEventId(id: Long, eventId: String?) = tasks.setEventId(id, eventId)
+    override suspend fun setOrder(ids: List<Long>) = tasks.setOrder(ids)
     override suspend fun delete(id: Long) = tasks.delete(id)
 
     override fun observeLists() = lists.observe()
     override suspend fun lists() = lists.all()
+    override suspend fun setListOrder(ids: List<Long>) = lists.setOrder(ids)
     override suspend fun upsertList(list: TaskList) = lists.upsert(list)
     override suspend fun deleteList(id: Long, moveTasksTo: Long) {
         db.withTransaction {

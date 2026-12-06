@@ -9,6 +9,29 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import app.daybook.data.model.TaskList
+import app.daybook.ui.common.Dot
+import app.daybook.ui.common.ListDialog
+import app.daybook.ui.theme.Palette
+import app.daybook.ui.theme.listColor
+import sh.calvin.reorderable.ReorderableColumn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -75,7 +98,7 @@ import app.daybook.reminders.Channels
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-private val TABS = listOf("General", "Reminders", "AI", "Google", "Backup")
+private val TABS = listOf("General", "Theme", "Lists", "Reminders", "AI", "Google", "Backup")
 
 @Composable
 fun SettingsScreen(c: AppContainer, settings: Settings, contentPadding: PaddingValues) {
@@ -95,9 +118,11 @@ fun SettingsScreen(c: AppContainer, settings: Settings, contentPadding: PaddingV
             ) {
                 when (page) {
                     0 -> General(c, settings)
-                    1 -> Reminders(c, settings)
-                    2 -> Ai(c, settings)
-                    3 -> Google(c, settings)
+                    1 -> ThemeTab(c, settings)
+                    2 -> ListsTab(c)
+                    3 -> Reminders(c, settings)
+                    4 -> Ai(c, settings)
+                    5 -> Google(c, settings)
                     else -> Backup(c)
                 }
             }
@@ -108,7 +133,14 @@ fun SettingsScreen(c: AppContainer, settings: Settings, contentPadding: PaddingV
 @Composable
 private fun General(c: AppContainer, s: Settings) {
     val scope = rememberCoroutineScope()
-    Heading("Theme")
+    SwitchRow("Overdue at top", s.overdueOnTop) { scope.launch { c.settings.setOverdueOnTop(it) } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemeTab(c: AppContainer, s: Settings) {
+    val scope = rememberCoroutineScope()
+    Heading("Mode")
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         ThemeMode.entries.forEachIndexed { i, m ->
             SegmentedButton(
@@ -118,8 +150,113 @@ private fun General(c: AppContainer, s: Settings) {
             ) { Text(m.name.lowercase().replaceFirstChar(Char::uppercase)) }
         }
     }
-    Spacer(Modifier.height(8.dp))
-    SwitchRow("Overdue at top", s.overdueOnTop) { scope.launch { c.settings.setOverdueOnTop(it) } }
+    Heading("Colors")
+    val current = Palette.of(s.palette)
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        maxItemsInEachRow = 4,
+    ) {
+        Palette.entries.forEach { p ->
+            if (p == Palette.DEVICE && Build.VERSION.SDK_INT < 31) return@forEach
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    .clickable { scope.launch { c.settings.setPalette(p.name) } }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Swatch(p, selected = p == current)
+                Spacer(Modifier.height(6.dp))
+                Text(p.label, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Swatch(p: Palette, selected: Boolean) {
+    val ring = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.size(56.dp)
+            .then(if (selected) Modifier.border(3.dp, ring, CircleShape) else Modifier)
+            .padding(5.dp)
+            .clip(CircleShape),
+    ) {
+        if (p == Palette.DEVICE) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Wallpaper, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().weight(1f).background(p.primary))
+                Row(Modifier.fillMaxWidth().weight(1f)) {
+                    Box(Modifier.weight(1f).fillMaxHeight().background(p.secondary))
+                    Box(Modifier.weight(1f).fillMaxHeight().background(p.tertiary))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListsTab(c: AppContainer) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val lists by c.tasks.observeLists().collectAsStateWithLifecycle(emptyList())
+    var local by remember(lists) { mutableStateOf(lists) }
+    var editing by remember { mutableStateOf<TaskList?>(null) }
+    var adding by remember { mutableStateOf(false) }
+
+    Heading("Lists")
+    ReorderableColumn(
+        list = local,
+        onSettle = { from, to ->
+            local = local.toMutableList().apply { add(to, removeAt(from)) }
+            scope.launch { c.tasks.setListOrder(local.map { it.id }) }
+        },
+        onMove = { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) { _, l, dragging ->
+        key(l.id) { ReorderableItem {
+            Row(
+                Modifier.fillMaxWidth()
+                    .shadow(if (dragging) 8.dp else 0.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .clickable { editing = l }
+                    .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Dot(listColor(l.color), 14.dp)
+                Spacer(Modifier.width(14.dp))
+                Text(l.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                IconButton(onClick = {}, modifier = Modifier.draggableHandle()) {
+                    Icon(Icons.Rounded.DragHandle, "Reorder", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } }
+    }
+    Spacer(Modifier.height(12.dp))
+    FilledTonalButton(onClick = { adding = true }) {
+        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New list")
+    }
+
+    if (adding) {
+        ListDialog(null, canDelete = false, onDismiss = { adding = false }, onSave = { name, color ->
+            adding = false
+            scope.launch { c.tasks.upsertList(TaskList(name = name, color = color, sortOrder = lists.size)) }
+        }, onDelete = {})
+    }
+    editing?.let { l ->
+        ListDialog(l, canDelete = lists.size > 1, onDismiss = { editing = null }, onSave = { name, color ->
+            editing = null
+            scope.launch { c.tasks.upsertList(l.copy(name = name, color = color)) }
+        }, onDelete = {
+            editing = null
+            scope.launch { c.tasks.deleteList(l.id, lists.first { it.id != l.id }.id) }
+        })
+    }
 }
 
 @Composable

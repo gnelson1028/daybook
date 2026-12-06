@@ -16,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,7 +67,7 @@ class AlarmActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val themeFlow = container.settings.settings.map { it.theme }
+        val themeFlow = container.settings.settings.map { it.theme to it.palette }
         enableEdgeToEdge()
         val taskId = intent.getLongExtra(AlarmReceiver.EXTRA_TASK_ID, -1)
         val c = container
@@ -87,7 +86,7 @@ class AlarmActivity : ComponentActivity() {
         setContent {
             val theme by themeFlow.collectAsState(initial = null)
             val task by c.tasks.observe(taskId).collectAsState(initial = null)
-            DaybookTheme(theme) {
+            DaybookTheme(theme?.first, app.daybook.ui.theme.Palette.of(theme?.second)) {
                 AlarmScreen(
                     title = task?.title.orEmpty(),
                     time = task?.time,
@@ -178,16 +177,14 @@ private fun AlarmScreen(title: String, time: LocalTime?, notes: String, onAction
                     onClick = { onAction(ReminderActionReceiver.DONE) },
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) { ActionLabel(Icons.Rounded.Check, "Done") }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton(
-                        onClick = { onAction(ReminderActionReceiver.SNOOZE) },
-                        modifier = Modifier.weight(1f).height(56.dp),
-                    ) { ActionLabel(Icons.Rounded.Snooze, "Snooze 10 min") }
-                    FilledTonalButton(
-                        onClick = { onAction(ReminderActionReceiver.TOMORROW) },
-                        modifier = Modifier.weight(1f).height(56.dp),
-                    ) { ActionLabel(Icons.Rounded.Today, "Tomorrow") }
-                }
+                FilledTonalButton(
+                    onClick = { onAction(ReminderActionReceiver.SNOOZE) },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                ) { ActionLabel(Icons.Rounded.Snooze, "Snooze 10 min") }
+                FilledTonalButton(
+                    onClick = { onAction(ReminderActionReceiver.TOMORROW) },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                ) { ActionLabel(Icons.Rounded.Today, "Tomorrow") }
             }
         }
     }

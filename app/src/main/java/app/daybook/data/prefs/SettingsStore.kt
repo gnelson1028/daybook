@@ -19,6 +19,7 @@ enum class AiProvider { CLAUDE, GEMINI }
 
 data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    val palette: String = "WARM",
     val overdueOnTop: Boolean = false,
     val fullScreenAlarms: Boolean = true,
     val alarmSound: Boolean = true,
@@ -44,6 +45,7 @@ data class Settings(
 class SettingsStore(private val context: Context) {
     private object K {
         val theme = stringPreferencesKey("theme")
+        val palette = stringPreferencesKey("palette")
         val overdueOnTop = booleanPreferencesKey("overdue_top")
         val fullScreen = booleanPreferencesKey("full_screen")
         val sound = booleanPreferencesKey("sound")
@@ -67,6 +69,7 @@ class SettingsStore(private val context: Context) {
 
     private fun Preferences.toSettings() = Settings(
         theme = this[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+        palette = this[K.palette] ?: "WARM",
         overdueOnTop = this[K.overdueOnTop] ?: false,
         fullScreenAlarms = this[K.fullScreen] ?: true,
         alarmSound = this[K.sound] ?: true,
@@ -85,6 +88,7 @@ class SettingsStore(private val context: Context) {
     )
 
     suspend fun setTheme(v: ThemeMode) = context.dataStore.edit { it[K.theme] = v.name }
+    suspend fun setPalette(v: String) = context.dataStore.edit { it[K.palette] = v }
     suspend fun setOverdueOnTop(v: Boolean) = context.dataStore.edit { it[K.overdueOnTop] = v }
     suspend fun setFullScreenAlarms(v: Boolean) = context.dataStore.edit { it[K.fullScreen] = v }
     suspend fun setAlarmSound(v: Boolean) = context.dataStore.edit { it[K.sound] = v }

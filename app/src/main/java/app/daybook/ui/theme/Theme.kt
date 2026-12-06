@@ -1,6 +1,12 @@
 package app.daybook.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -81,19 +87,86 @@ private val Type = base.copy(
 val ListColors = listOf(
     Color(0xFFB85C38), Color(0xFF6E7B4F), Color(0xFF4F7CA8), Color(0xFFB7862B),
     Color(0xFF8E5BA8), Color(0xFF3F8F86), Color(0xFFC04F6B), Color(0xFF7A6A5A),
+    Color(0xFFD9822B), Color(0xFF2E7D5B), Color(0xFF5B6FD6), Color(0xFFB0476E),
 )
 
 fun listColor(i: Int) = ListColors[Math.floorMod(i, ListColors.size)]
 
 val Overdue = Color(0xFFD64535)
 
+/** Colour themes offered in Settings → Theme. WARM is the hand-tuned default. */
+enum class Palette(val label: String, val primary: Color, val secondary: Color, val tertiary: Color) {
+    WARM("Warm", Color(0xFFB85C38), Color(0xFF6E7B4F), Color(0xFFB7862B)),
+    SAGE("Sage", Color(0xFF4E7D5B), Color(0xFF7A6A4F), Color(0xFF3F7F86)),
+    OCEAN("Ocean", Color(0xFF2F6FA3), Color(0xFF4F7C8A), Color(0xFFC0812F)),
+    LAVENDER("Lavender", Color(0xFF7459A8), Color(0xFF8A6F8F), Color(0xFF4F7CA8)),
+    ROSE("Rose", Color(0xFFB5476B), Color(0xFF8A6A6F), Color(0xFFC28A3A)),
+    SUNNY("Sunny", Color(0xFFB9800F), Color(0xFF6E7B4F), Color(0xFFB85C38)),
+    GRAPHITE("Graphite", Color(0xFF4A5260), Color(0xFF6B7280), Color(0xFFB85C38)),
+    DEVICE("Device", Color(0xFF6750A4), Color(0xFF625B71), Color(0xFF7D5260));
+
+    companion object {
+        fun of(name: String?) = entries.firstOrNull { it.name == name } ?: WARM
+    }
+}
+
+private val White = Color.White
+private val Black = Color.Black
+private val Gray = Color(0xFF8A8A8A)
+
+private fun generated(p: Palette, dark: Boolean): ColorScheme {
+    val pr = p.primary; val se = p.secondary; val te = p.tertiary
+    return if (!dark) lightColorScheme(
+        primary = pr, onPrimary = White,
+        primaryContainer = lerp(pr, White, 0.78f), onPrimaryContainer = lerp(pr, Black, 0.65f),
+        secondary = se, onSecondary = White,
+        secondaryContainer = lerp(se, White, 0.80f), onSecondaryContainer = lerp(se, Black, 0.65f),
+        tertiary = te, onTertiary = White,
+        tertiaryContainer = lerp(te, White, 0.78f), onTertiaryContainer = lerp(te, Black, 0.65f),
+        background = lerp(pr, White, 0.965f), onBackground = lerp(pr, Black, 0.86f),
+        surface = lerp(pr, White, 0.965f), onSurface = lerp(pr, Black, 0.86f),
+        surfaceVariant = lerp(pr, White, 0.88f), onSurfaceVariant = lerp(pr, Black, 0.58f),
+        surfaceContainerLowest = White,
+        surfaceContainerLow = lerp(pr, White, 0.975f),
+        surfaceContainer = lerp(pr, White, 0.94f),
+        surfaceContainerHigh = lerp(pr, White, 0.92f),
+        surfaceContainerHighest = lerp(pr, White, 0.90f),
+        outline = lerp(pr, Gray, 0.65f), outlineVariant = lerp(pr, White, 0.84f),
+        error = Color(0xFFC0392B),
+    ) else darkColorScheme(
+        primary = lerp(pr, White, 0.45f), onPrimary = lerp(pr, Black, 0.70f),
+        primaryContainer = lerp(pr, Black, 0.45f), onPrimaryContainer = lerp(pr, White, 0.82f),
+        secondary = lerp(se, White, 0.45f), onSecondary = lerp(se, Black, 0.70f),
+        secondaryContainer = lerp(se, Black, 0.50f), onSecondaryContainer = lerp(se, White, 0.82f),
+        tertiary = lerp(te, White, 0.45f), onTertiary = lerp(te, Black, 0.70f),
+        tertiaryContainer = lerp(te, Black, 0.50f), onTertiaryContainer = lerp(te, White, 0.82f),
+        background = lerp(pr, Black, 0.90f), onBackground = lerp(pr, White, 0.90f),
+        surface = lerp(pr, Black, 0.90f), onSurface = lerp(pr, White, 0.90f),
+        surfaceVariant = lerp(pr, Black, 0.74f), onSurfaceVariant = lerp(pr, White, 0.72f),
+        surfaceContainerLowest = lerp(pr, Black, 0.93f),
+        surfaceContainerLow = lerp(pr, Black, 0.88f),
+        surfaceContainer = lerp(pr, Black, 0.86f),
+        surfaceContainerHigh = lerp(pr, Black, 0.82f),
+        surfaceContainerHighest = lerp(pr, Black, 0.78f),
+        outline = lerp(pr, Gray, 0.55f), outlineVariant = lerp(pr, Black, 0.66f),
+        error = Color(0xFFFF8A7A),
+    )
+}
+
 @Composable
-fun DaybookTheme(mode: ThemeMode?, content: @Composable () -> Unit) {
+fun DaybookTheme(mode: ThemeMode?, palette: Palette = Palette.WARM, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
         else -> isSystemInDarkTheme()
     }
-    MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, content = content)
+    val context = LocalContext.current
+    val scheme = when {
+        palette == Palette.WARM -> if (dark) Dark else Light
+        palette == Palette.DEVICE && Build.VERSION.SDK_INT >= 31 ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        else -> generated(palette, dark)
+    }
+    MaterialTheme(colorScheme = scheme, typography = Type, content = content)
 }
 

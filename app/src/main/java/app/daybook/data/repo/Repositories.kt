@@ -25,10 +25,13 @@ interface TaskRepository {
     suspend fun openUpTo(today: LocalDate): List<Task>
     suspend fun upsert(task: Task): Long
     suspend fun setGoogleEventId(id: Long, eventId: String?)
+    /** Saves a manual order: tasks get positions 0..n in the given order. */
+    suspend fun setOrder(ids: List<Long>)
     suspend fun delete(id: Long)
 
     fun observeLists(): Flow<List<TaskList>>
     suspend fun lists(): List<TaskList>
+    suspend fun setListOrder(ids: List<Long>)
     suspend fun upsertList(list: TaskList): Long
     /** Deletes a list and moves its tasks to [moveTasksTo]. */
     suspend fun deleteList(id: Long, moveTasksTo: Long)

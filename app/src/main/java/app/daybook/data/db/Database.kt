@@ -1,6 +1,7 @@
 package app.daybook.data.db
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Insert
@@ -36,16 +37,16 @@ class Converters {
 
 @Dao
 interface TaskDao {
-    @Query("SELECT * FROM tasks WHERE dueDate = :day ORDER BY dueTime IS NULL, dueTime, id")
+    @Query("SELECT * FROM tasks WHERE dueDate = :day ORDER BY position IS NULL, position, dueTime IS NULL, dueTime, id")
     fun observeOn(day: Long): Flow<List<Task>>
 
-    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueDate < :today ORDER BY dueDate, dueTime")
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueDate < :today ORDER BY position IS NULL, position, dueDate, dueTime")
     fun observeOverdue(today: Long): Flow<List<Task>>
 
     @Query("SELECT * FROM tasks WHERE dueDate BETWEEN :start AND :end ORDER BY dueDate, dueTime IS NULL, dueTime")
     fun observeRange(start: Long, end: Long): Flow<List<Task>>
 
-    @Query("SELECT * FROM tasks WHERE listId = :listId ORDER BY status, dueDate IS NULL, dueDate, dueTime")
+    @Query("SELECT * FROM tasks WHERE listId = :listId ORDER BY status, dueDate IS NULL, dueDate, position IS NULL, position, dueTime")
     fun observeByList(listId: Long): Flow<List<Task>>
 
     @Query("SELECT * FROM tasks WHERE status = 'OPEN' ORDER BY dueDate IS NULL, dueDate, dueTime")
@@ -60,7 +61,7 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueTime IS NOT NULL AND reminder = 1")
     suspend fun openWithTime(): List<Task>
 
-    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND (dueDate <= :today) ORDER BY dueDate < :today DESC, dueTime IS NULL, dueTime")
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND (dueDate <= :today) ORDER BY dueDate < :today DESC, position IS NULL, position, dueTime IS NULL, dueTime")
     suspend fun openUpTo(today: Long): List<Task>
 
     @Query("SELECT * FROM tasks")
@@ -71,6 +72,14 @@ interface TaskDao {
 
     @Upsert
     suspend fun upsert(task: Task): Long
+
+    @Query("UPDATE tasks SET position = :position WHERE id = :id")
+    suspend fun setPosition(id: Long, position: Long)
+
+    @Transaction
+    suspend fun setOrder(ids: List<Long>) {
+        ids.forEachIndexed { i, id -> setPosition(id, i.toLong()) }
+    }
 
     @Query("UPDATE tasks SET googleEventId = :eventId WHERE id = :id")
     suspend fun setEventId(id: Long, eventId: String?)
@@ -95,6 +104,14 @@ interface ListDao {
 
     @Upsert
     suspend fun upsert(list: TaskList): Long
+
+    @Query("UPDATE lists SET sortOrder = :order WHERE id = :id")
+    suspend fun setSortOrder(id: Long, order: Int)
+
+    @Transaction
+    suspend fun setOrder(ids: List<Long>) {
+        ids.forEachIndexed { i, id -> setSortOrder(id, i) }
+    }
 
     @Query("DELETE FROM lists WHERE id = :id")
     suspend fun delete(id: Long)
@@ -145,8 +162,9 @@ interface EventDao {
 
 @Database(
     entities = [Task::class, TaskList::class, FocusSession::class, CalendarEvent::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @TypeConverters(Converters::class)
 abstract class DaybookDatabase : RoomDatabase() {

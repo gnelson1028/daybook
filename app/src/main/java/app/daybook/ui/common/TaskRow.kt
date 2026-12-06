@@ -68,6 +68,8 @@ data class TaskActions(
     val reopen: (Task) -> Unit,
     val wontDo: (Task) -> Unit,
     val tomorrow: (Task) -> Unit,
+    /** Saves a new manual order (drag to reorder); first id = highest priority. */
+    val reorder: (List<Long>) -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -25,11 +25,14 @@ android {
     // keyAlias, keyPassword. Without it, release builds are unsigned (fine for Play App Signing tools).
     val keystoreFile = rootProject.file("keystore.properties")
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // A shared debug key (if present) keeps the SHA-1 stable across machines for the Google OAuth client.
+        if (rootProject.file("debug.keystore").exists()) {
+            create("debugConfig") {
+                storeFile = rootProject.file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
         if (keystoreFile.exists()) {
             val props = Properties().apply { keystoreFile.inputStream().use { load(it) } }
@@ -44,7 +47,7 @@ android {
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
+            signingConfigs.findByName("debugConfig")?.let { signingConfig = it }
         }
         release {
             if (keystoreFile.exists()) signingConfig = signingConfigs.getByName("upload")
@@ -111,6 +114,7 @@ dependencies {
     implementation(libs.play.services.auth)
     implementation(libs.anthropic.java)
     implementation(libs.okhttp)
+    implementation(libs.reorderable)
 
     testImplementation(libs.junit)
 }
