@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.booleanOrNull
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -30,6 +31,10 @@ data class DraftTask(
     val list: String? = null,
     val repeat: Repeat = Repeat(),
     val subtasks: List<String> = emptyList(),
+    /** Days before the due date to remind (0 = on the day). Null = the app default. */
+    val reminderDays: Int? = null,
+    /** True when the user said not to remind them. */
+    val noReminder: Boolean = false,
 )
 
 sealed interface AiTurn {
@@ -37,7 +42,7 @@ sealed interface AiTurn {
     data class Tasks(val tasks: List<DraftTask>) : AiTurn
 }
 
-data class CaptureContext(val today: LocalDate, val lists: List<String>)
+data class CaptureContext(val today: LocalDate, val lists: List<String>, val now: String = "")
 
 /** One capture conversation. Implementations keep the message history between turns. */
 interface AiCaptureSession {
@@ -49,20 +54,29 @@ class AiException(message: String) : Exception(message)
 
 /** Prompt, tool definitions and parsing shared by every provider. */
 object CapturePrompt {
-    const val TOOL_SAVE = "propose_tasks"
+    const val TOOL_SAVE = "save_tasks"
     const val TOOL_ASK = "ask_user"
 
     fun system(ctx: CaptureContext): String {
         val day = ctx.today.format(DateTimeFormatter.ofPattern("EEEE yyyy-MM-dd", Locale.ENGLISH))
         return """
-            You turn the user's dictation or photo (often a handwritten notebook page) into tasks for their personal task app.
-            Today is $day. Resolve relative dates ("tomorrow", "next Friday", "the 12th") to absolute YYYY-MM-DD dates.
+            You add tasks and reminders to the user's personal task app from what they say (or a photo of notes).
+            Today is $day and the time is ${ctx.now}. Resolve relative dates ("tomorrow", "next Friday", "the 12th")
+            to absolute YYYY-MM-DD dates and times to 24-hour HH:MM.
             Lists available: ${ctx.lists.joinToString(", ")}. Pick the best fit; default to ${ctx.lists.firstOrNull() ?: "Personal"}.
-            Use 24-hour HH:MM for times. Leave time null if none was given; that is fine.
-            Keep titles short and actionable. Put extra detail in notes. Use subtasks only for real checklists.
-            If a task has no date at all, or something essential is unclear, call $TOOL_ASK with ONE short question
-            (under 15 words) before proposing. Ask about one thing at a time and ask at most 3 questions overall.
-            When you have what you need, call $TOOL_SAVE once with every task. Always respond by calling one of the two tools.
+
+            Act, don't interview. Call $TOOL_SAVE straight away with every task you heard, choosing sensible defaults:
+            - No date given: use today if the time (or a reminder) is still ahead today, otherwise tomorrow.
+              For a vague someday item with no time and no wish to be reminded, leave the date null.
+            - Reminders: a task with a time reminds at that time by default. "Remind me the day before" means
+              reminder_days_before = 1; "two days before" = 2; a week = 7. "Don't remind me" means no_reminder = true.
+              A dated task without a time that the user wants to be reminded of gets reminded at 9:00 that day.
+            - Repeats: "every day" = DAILY, "weekdays" = WEEKDAYS, "every Monday" = WEEKLY, "every month" = MONTHLY,
+              anything else (e.g. every 2 weeks, Mon and Thu) = CUSTOM with interval, unit and weekdays.
+            - Keep titles short and actionable. Put extra detail in notes. Use subtasks only for real checklists.
+            Only call $TOOL_ASK when you truly cannot tell what the task is, or the request contradicts itself.
+            Ask ONE short question (under 15 words), at most 2 questions overall.
+            Always respond by calling one of the two tools.
         """.trimIndent()
     }
 
@@ -91,6 +105,10 @@ object CapturePrompt {
                 "list" to mapOf("type" to "string", "enum" to lists.ifEmpty { listOf("Personal") }),
                 "repeat" to repeat,
                 "subtasks" to mapOf("type" to "array", "items" to mapOf("type" to "string")),
+                "reminder_days_before" to nullable(
+                    mapOf("type" to "integer", "description" to "0 = on the day (default), 1 = the day before, up to 7"),
+                ),
+                "no_reminder" to mapOf("type" to "boolean", "description" to "True only if the user asked not to be reminded"),
             ),
             "required" to listOf("title", "date", "time", "list"),
         )
@@ -107,8 +125,8 @@ object CapturePrompt {
         "required" to listOf("question"),
     )
 
-    const val SAVE_DESCRIPTION = "Propose the final list of tasks for the user to review."
-    const val ASK_DESCRIPTION = "Ask the user one short follow-up question when a task is missing a date or a key detail."
+    const val SAVE_DESCRIPTION = "Add these tasks (with their reminders and repeats) to the user's app."
+    const val ASK_DESCRIPTION = "Ask one short question, only when the request can't be understood."
 
     fun parseTasks(input: JsonObject, lists: List<String>): List<DraftTask> {
         val arr = input["tasks"] as? JsonArray ?: return emptyList()
@@ -124,6 +142,8 @@ object CapturePrompt {
                 list = o.str("list")?.let { l -> lists.firstOrNull { it.equals(l, true) } },
                 repeat = (o["repeat"] as? JsonObject)?.let(::parseRepeat) ?: Repeat(),
                 subtasks = (o["subtasks"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf(String::isNotBlank) }.orEmpty(),
+                reminderDays = (o["reminder_days_before"] as? JsonPrimitive)?.intOrNull?.coerceIn(0, 7),
+                noReminder = (o["no_reminder"] as? JsonPrimitive)?.booleanOrNull == true,
             )
         }
     }

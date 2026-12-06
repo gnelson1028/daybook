@@ -2,7 +2,6 @@ package app.daybook.ui
 
 import android.content.Intent
 import android.net.Uri
-import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,6 +80,9 @@ import androidx.compose.material3.BadgedBox
 import app.daybook.update.UpdateState
 import app.daybook.AppContainer
 import app.daybook.ai.CaptureInput
+import app.daybook.ui.common.Fmt
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import app.daybook.data.model.Task
 import app.daybook.data.prefs.Settings
 import app.daybook.ui.ai.CaptureChatSheet
@@ -157,9 +159,20 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
     }
 
     // --- AI capture launchers ---
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!text.isNullOrBlank()) capture.start(CaptureInput.Text(text), text)
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) capture.startVoice()
+        else scope.launch { snackbar.showSnackbar("Daybook needs the microphone to hear you") }
+    }
+    // Voice tasks are added straight away; offer Undo.
+    capture.onSaved = { ids, tasks ->
+        scope.launch {
+            val msg = if (tasks.size == 1) {
+                val d = tasks[0]
+                listOfNotNull("Added “${d.title}”", d.date?.let { Fmt.relative(it, today) }, d.time?.let(Fmt::time)).joinToString(" · ")
+            } else "Added ${tasks.size} tasks"
+            val res = snackbar.showSnackbar(msg, actionLabel = "Undo", duration = SnackbarDuration.Long)
+            if (res == SnackbarResult.ActionPerformed) ids.forEach { c.taskService.delete(it) }
+        }
     }
     var photoUri by remember { mutableStateOf<Uri?>(null) }
     fun sendPhoto(uri: Uri) {
@@ -177,12 +190,9 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
     }
 
     fun startSpeech() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-        runCatching { speech.launch(intent) }.onFailure {
-            scope.launch { snackbar.showSnackbar("Speech recognition isn't available") }
-        }
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) capture.startVoice() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
     }
 
     fun startCamera() {

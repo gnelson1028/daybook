@@ -17,8 +17,8 @@ android {
         applicationId = "app.daybook"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
     }
 
     // Optional upload key: create keystore.properties (git-ignored) with storeFile, storePassword,

@@ -14,7 +14,7 @@ class AiCaptureService(
 ) {
     suspend fun newSession(lists: List<String>): AiCaptureSession {
         val s = settings.current()
-        val ctx = CaptureContext(LocalDate.now(), lists)
+        val ctx = CaptureContext(LocalDate.now(), lists, java.time.LocalTime.now().withSecond(0).withNano(0).toString())
         val key = secrets.apiKey(s.aiProvider)
             ?: throw AiException("Add a ${s.aiProvider.label} API key in Settings.")
         return when (s.aiProvider) {
