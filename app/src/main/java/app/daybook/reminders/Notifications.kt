@@ -22,6 +22,8 @@ import java.time.format.FormatStyle
 
 object Channels {
     const val FOCUS = "focus_ongoing"
+    /** Quiet copy of a reminder that sits in the shade while the reminder card is (or was) on screen. */
+    const val WAITING = "reminders_waiting"
     const val FOCUS_DONE = "focus_done"
 
     fun reminder(sound: Boolean, vibrate: Boolean) = "reminders_" + (if (sound) "s" else "") + (if (vibrate) "v" else "") + "_1"
@@ -49,6 +51,11 @@ object Channels {
                 setBypassDnd(false)
             }
         }
+        channels += NotificationChannel(WAITING, "Reminders · waiting", NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        }
         channels += NotificationChannel(FOCUS, "Focus timer", NotificationManager.IMPORTANCE_LOW).apply {
             setShowBadge(false)
         }
@@ -69,9 +76,34 @@ object Channels {
 class ReminderNotifier(private val context: Context) {
     fun notificationId(taskId: Long) = 10_000 + (taskId % 1_000_000).toInt()
 
+    /**
+     * Shows one reminder at a time:
+     *  - phone in use (with "Display over other apps"): our card opens directly and plays the one sound;
+     *    the notification goes in the shade quietly, so no banner sits on top of the card.
+     *  - phone locked with full-screen on: the notification alerts once and opens the card; the card
+     *    then calls [quiet] so the notification stops popping up while the card is showing.
+     *  - otherwise: a normal notification that alerts once and stays until answered.
+     */
     fun show(task: Task, settings: Settings) {
         if (!Channels.canPost(context)) return
-        val fullScreen = settings.fullScreenAlarms && Channels.canUseFullScreen(context)
+        val cardDirect = settings.popupOverApps && Channels.canDrawOverApps(context) && isInUse()
+        if (cardDirect) {
+            post(task, quiet = true, settings = settings)
+            runCatching { context.startActivity(AlarmActivity.intent(context, task.id, alert = true)) }
+                .onFailure { post(task, quiet = false, settings = settings) }
+            return
+        }
+        post(task, quiet = false, settings = settings)
+    }
+
+    /** Re-posts the reminder silently (no banner) while the card is on screen. */
+    fun quiet(task: Task, settings: Settings) {
+        if (!Channels.canPost(context)) return
+        post(task, quiet = true, settings = settings)
+    }
+
+    private fun post(task: Task, quiet: Boolean, settings: Settings) {
+        val fullScreen = !quiet && settings.fullScreenAlarms && Channels.canUseFullScreen(context)
         val today = java.time.LocalDate.now()
         val whenText = listOfNotNull(
             task.date?.takeIf { it != today }?.let { app.daybook.ui.common.Fmt.relative(it, today) },
@@ -84,7 +116,8 @@ class ReminderNotifier(private val context: Context) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val builder = NotificationCompat.Builder(context, Channels.reminder(settings.alarmSound, settings.alarmVibrate))
+        val channel = if (quiet) Channels.WAITING else Channels.reminder(settings.alarmSound, settings.alarmVibrate)
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(task.title)
             .setContentText(whenText)
@@ -94,13 +127,14 @@ class ReminderNotifier(private val context: Context) {
                 ),
             )
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
             // Stays until Done / Snooze / Tomorrow; alerts once (one sound, no ringing loop).
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
+            .setSilent(quiet)
             .addAction(0, "Done", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.DONE))
             // Snooze opens the reminder card with the snooze choices (10 min … pick a time).
             .addAction(
@@ -119,17 +153,10 @@ class ReminderNotifier(private val context: Context) {
                 AlarmActivity.intent(context, task.id),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            // Locked: the big card. In use: a pop-up banner that stays until answered.
             builder.setFullScreenIntent(alarm, true)
         }
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(notificationId(task.id), builder.build())
-
-        // Phone in use: Android only shows a short banner, so open our own card over the current app
-        // (allowed once the user grants "Display over other apps"). Locked: the full-screen intent does it.
-        if (settings.popupOverApps && Channels.canDrawOverApps(context) && isInUse()) {
-            runCatching { context.startActivity(AlarmActivity.intent(context, task.id)) }
-        }
     }
 
     private fun isInUse(): Boolean {
