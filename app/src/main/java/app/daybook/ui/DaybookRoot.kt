@@ -1,0 +1,258 @@
+package app.daybook.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.daybook.AppContainer
+import app.daybook.ai.CaptureInput
+import app.daybook.data.model.Task
+import app.daybook.data.prefs.Settings
+import app.daybook.ui.ai.CaptureChatSheet
+import app.daybook.ui.ai.CaptureController
+import app.daybook.ui.ai.CaptureReview
+import app.daybook.ui.ai.loadJpeg
+import app.daybook.ui.calendar.CalendarScreen
+import app.daybook.ui.common.TaskActions
+import app.daybook.ui.common.rememberToday
+import app.daybook.ui.editor.TaskEditorSheet
+import app.daybook.ui.focus.FocusScreen
+import app.daybook.ui.lists.ListsScreen
+import app.daybook.ui.settings.SettingsScreen
+import app.daybook.ui.today.TodayScreen
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
+
+/** Something the activity was asked to show (from a notification or the widget). */
+data class LaunchRequest(val taskId: Long? = null, val tab: Int? = null, val nonce: Long = System.nanoTime())
+
+private data class Dest(val label: String, val icon: ImageVector)
+
+private val DESTS = listOf(
+    Dest("Today", Icons.Rounded.WbSunny),
+    Dest("Calendar", Icons.Rounded.CalendarMonth),
+    Dest("Lists", Icons.Rounded.Checklist),
+    Dest("Focus", Icons.Rounded.Timer),
+    Dest("Settings", Icons.Rounded.Settings),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchRequest?>) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val today = rememberToday()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf<Task?>(null) }
+    var currentList by rememberSaveable { mutableLongStateOf(1L) }
+    var photoChoice by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val lists by c.tasks.observeLists().collectAsStateWithLifecycle(emptyList())
+    val capture = remember { CaptureController(c, scope) }
+
+    val request by requests.collectAsStateWithLifecycle()
+    LaunchedEffect(request) {
+        val r = request ?: return@LaunchedEffect
+        r.tab?.let { tab = it }
+        r.taskId?.let { id -> c.tasks.get(id)?.let { editing = it; tab = 0 } }
+    }
+
+    val actions = remember {
+        TaskActions(
+            open = { editing = it },
+            done = { t -> scope.launch { c.taskService.complete(t.id) } },
+            reopen = { t -> scope.launch { c.taskService.reopen(t.id) } },
+            wontDo = { t -> scope.launch { c.taskService.wontDo(t.id) } },
+            tomorrow = { t -> scope.launch { c.taskService.moveToTomorrow(t.id) } },
+        )
+    }
+
+    fun newTask(date: LocalDate? = today, time: LocalTime? = null, listId: Long = lists.firstOrNull()?.id ?: 1L) {
+        editing = Task(
+            title = "",
+            dueDate = date?.toEpochDay(),
+            dueTime = time?.let { it.hour * 60 + it.minute },
+            listId = listId,
+        )
+    }
+
+    // --- AI capture launchers ---
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!text.isNullOrBlank()) capture.start(CaptureInput.Text(text), text)
+    }
+    var photoUri by remember { mutableStateOf<Uri?>(null) }
+    fun sendPhoto(uri: Uri) {
+        scope.launch {
+            runCatching { loadJpeg(context.contentResolver, uri) }
+                .onSuccess { capture.start(CaptureInput.Image(it), "📷 Photo") }
+                .onFailure { snackbar.showSnackbar("Couldn't read the photo") }
+        }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) photoUri?.let(::sendPhoto)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(::sendPhoto)
+    }
+
+    fun startSpeech() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        runCatching { speech.launch(intent) }.onFailure {
+            scope.launch { snackbar.showSnackbar("Speech recognition isn't available") }
+        }
+    }
+
+    fun startCamera() {
+        val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+        val file = File(dir, "capture-${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        photoUri = uri
+        runCatching { camera.launch(uri) }.onFailure { scope.launch { snackbar.showSnackbar("No camera app") } }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                DESTS.forEachIndexed { i, d ->
+                    NavigationBarItem(
+                        selected = tab == i,
+                        onClick = { tab = i },
+                        icon = { Icon(d.icon, d.label) },
+                        alwaysShowLabel = false,
+                        label = { Text(d.label) },
+                    )
+                }
+            }
+        },
+        floatingActionButton = {
+            if (tab in 0..2) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallFloatingActionButton(
+                        onClick = ::startSpeech,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    ) { Icon(Icons.Rounded.Mic, "Voice capture") }
+                    SmallFloatingActionButton(
+                        onClick = { photoChoice = true },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    ) { Icon(Icons.Rounded.CameraAlt, "Photo capture") }
+                    FloatingActionButton(
+                        onClick = { if (tab == 2) newTask(null, null, currentList) else newTask() },
+                        shape = RoundedCornerShape(18.dp),
+                    ) { Icon(Icons.Rounded.Add, "Add task") }
+                }
+            }
+        },
+    ) { padding ->
+        when (tab) {
+            0 -> TodayScreen(c, today, settings, actions, padding)
+            1 -> CalendarScreen(c, today, settings.lastCalendarView, actions, { d, t -> newTask(d, t) }, padding)
+            2 -> ListsScreen(c, today, actions, { currentList = it }, padding)
+            3 -> FocusScreen(c, today, settings, padding)
+            else -> SettingsScreen(c, settings, padding)
+        }
+    }
+
+    editing?.let { t ->
+        TaskEditorSheet(
+            initial = t,
+            lists = lists,
+            today = today,
+            onSave = { saved -> editing = null; scope.launch { c.taskService.save(saved) } },
+            onDelete = if (t.id != 0L) { task -> editing = null; scope.launch { c.taskService.delete(task.id) } } else null,
+            onDismiss = { editing = null },
+        )
+    }
+
+    if (photoChoice) {
+        ModalBottomSheet(onDismissRequest = { photoChoice = false }) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp).navigationBarsPadding(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = { photoChoice = false; startCamera() },
+                    modifier = Modifier.weight(1f).height(72.dp), shape = RoundedCornerShape(18.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.CameraAlt, null); Spacer(Modifier.height(4.dp)); Text("Camera")
+                    }
+                }
+                FilledTonalButton(
+                    onClick = {
+                        photoChoice = false
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    modifier = Modifier.weight(1f).height(72.dp), shape = RoundedCornerShape(18.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.PhotoLibrary, null); Spacer(Modifier.height(4.dp)); Text("Photos")
+                    }
+                }
+            }
+        }
+    }
+
+    CaptureChatSheet(capture)
+    CaptureReview(capture, lists, today, scope)
+}
+

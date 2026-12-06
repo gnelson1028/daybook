@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Daybook</string>
+    <string name="widget_name">Today</string>
+</resources>

@@ -1,0 +1,393 @@
+package app.daybook.ui.settings
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.daybook.AppContainer
+import app.daybook.ai.label
+import app.daybook.data.prefs.AiProvider
+import app.daybook.data.prefs.Settings
+import app.daybook.data.prefs.ThemeMode
+import app.daybook.google.GCalendar
+import app.daybook.reminders.Channels
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+private val TABS = listOf("General", "Reminders", "AI", "Google", "Backup")
+
+@Composable
+fun SettingsScreen(c: AppContainer, settings: Settings, contentPadding: PaddingValues) {
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState { TABS.size }
+    Column(Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
+        PrimaryScrollableTabRow(selectedTabIndex = pager.currentPage, edgePadding = 12.dp, containerColor = MaterialTheme.colorScheme.background) {
+            TABS.forEachIndexed { i, t ->
+                Tab(selected = pager.currentPage == i, onClick = { scope.launch { pager.animateScrollToPage(i) } }, text = { Text(t) })
+            }
+        }
+        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
+            ) {
+                when (page) {
+                    0 -> General(c, settings)
+                    1 -> Reminders(c, settings)
+                    2 -> Ai(c, settings)
+                    3 -> Google(c, settings)
+                    else -> Backup(c)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun General(c: AppContainer, s: Settings) {
+    val scope = rememberCoroutineScope()
+    Heading("Theme")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        ThemeMode.entries.forEachIndexed { i, m ->
+            SegmentedButton(
+                selected = s.theme == m,
+                onClick = { scope.launch { c.settings.setTheme(m) } },
+                shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
+            ) { Text(m.name.lowercase().replaceFirstChar(Char::uppercase)) }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    SwitchRow("Overdue at top", s.overdueOnTop) { scope.launch { c.settings.setOverdueOnTop(it) } }
+}
+
+@Composable
+private fun Reminders(c: AppContainer, s: Settings) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
+
+    SwitchRow("Full-screen alarm", s.fullScreenAlarms) { scope.launch { c.settings.setFullScreenAlarms(it) } }
+    SwitchRow("Sound", s.alarmSound) { scope.launch { c.settings.setAlarmSound(it) } }
+    SwitchRow("Vibration", s.alarmVibrate) { scope.launch { c.settings.setAlarmVibrate(it) } }
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Heading("Permissions")
+    @Suppress("UNUSED_EXPRESSION") refresh
+    PermissionRow("Notifications", Channels.canPost(context)) {
+        context.startActivity(
+            Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+    PermissionRow("Full-screen alerts", Channels.canUseFullScreen(context)) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+        }
+    }
+    PermissionRow("Exact alarms", c.alarms.canScheduleExact()) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            context.startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+        }
+    }
+}
+
+@Composable
+private fun Ai(c: AppContainer, s: Settings) {
+    val scope = rememberCoroutineScope()
+    val hasKeys by c.secrets.hasKeys.collectAsStateWithLifecycle()
+    Heading("Provider")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        AiProvider.entries.forEachIndexed { i, p ->
+            SegmentedButton(
+                selected = s.aiProvider == p,
+                onClick = { scope.launch { c.settings.setAiProvider(p) } },
+                shape = SegmentedButtonDefaults.itemShape(i, AiProvider.entries.size),
+            ) { Text(p.label) }
+        }
+    }
+    AiProvider.entries.forEach { p ->
+        Heading(p.label)
+        KeyField(hasKeys[p] == true, onSave = { c.secrets.setApiKey(p, it) }, onClear = { c.secrets.setApiKey(p, null) })
+        Spacer(Modifier.height(8.dp))
+        val current = if (p == AiProvider.CLAUDE) s.claudeModel else s.geminiModel
+        var model by remember(current) { mutableStateOf(current) }
+        OutlinedTextField(
+            value = model,
+            onValueChange = { model = it },
+            label = { Text("Model") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            trailingIcon = {
+                if (model.trim() != current && model.isNotBlank()) {
+                    TextButton(onClick = {
+                        scope.launch { if (p == AiProvider.CLAUDE) c.settings.setClaudeModel(model) else c.settings.setGeminiModel(model) }
+                    }) { Text("Save") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun KeyField(saved: Boolean, onSave: (String) -> Unit, onClear: () -> Unit) {
+    var key by remember { mutableStateOf("") }
+    if (saved) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.secondary)
+            Spacer(Modifier.width(8.dp))
+            Text("API key saved", Modifier.weight(1f))
+            TextButton(onClick = onClear) { Text("Remove") }
+        }
+    } else {
+        OutlinedTextField(
+            value = key,
+            onValueChange = { key = it },
+            label = { Text("API key") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth(),
+            trailingIcon = {
+                if (key.isNotBlank()) TextButton(onClick = { onSave(key.trim()); key = "" }) { Text("Save") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun Google(c: AppContainer, s: Settings) {
+    val scope = rememberCoroutineScope()
+    var calendars by remember { mutableStateOf<List<GCalendar>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    suspend fun enable() {
+        c.settings.setGoogleSync(true)
+        c.settings.setGoogleAccount("connected")
+        c.calendarSync.setPeriodic(true)
+        c.calendarSync.pushAll()
+        runCatching { calendars = c.calendarSync.calendars() }
+            .onSuccess {
+                if (s.googleShownCalendars.isEmpty()) {
+                    calendars?.firstOrNull { it.primary }?.let { c.settings.setGoogleShownCalendars(setOf(it.id)) }
+                }
+            }
+            .onFailure { error = it.message }
+        c.calendarSync.enqueueRefresh()
+    }
+
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val r = runCatching { c.googleAuth.resultFromIntent(result.data) }.getOrNull()
+            if (r?.accessToken != null) scope.launch { enable() } else error = "Google access was not granted"
+        } else error = "Google access was not granted"
+        busy = false
+    }
+
+    fun connect() {
+        busy = true; error = null
+        scope.launch {
+            runCatching { c.googleAuth.authorize() }
+                .onSuccess { r ->
+                    val pi = r.pendingIntent
+                    if (r.hasResolution() && pi != null) {
+                        consent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                    } else {
+                        enable(); busy = false
+                    }
+                }
+                .onFailure { error = it.message ?: "Couldn't reach Google"; busy = false }
+        }
+    }
+
+    LaunchedEffect(s.googleSync) {
+        if (s.googleSync && calendars == null) {
+            runCatching { calendars = c.calendarSync.calendars() }.onFailure { error = it.message }
+        }
+    }
+
+    SwitchRow("Google Calendar", s.googleSync, enabled = !busy) { on ->
+        if (on) connect() else scope.launch {
+            c.settings.setGoogleSync(false)
+            c.settings.setGoogleAccount(null)
+            c.calendarSync.setPeriodic(false)
+            c.events.clear()
+            calendars = null
+        }
+    }
+    error?.let {
+        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (s.googleSync) {
+        Heading("Show calendars")
+        calendars?.filter { it.id != s.googleTasksCalendarId }?.forEach { cal ->
+            val checked = cal.id in s.googleShownCalendars
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    scope.launch {
+                        c.settings.setGoogleShownCalendars(if (checked) s.googleShownCalendars - cal.id else s.googleShownCalendars + cal.id)
+                        c.calendarSync.enqueueRefresh()
+                    }
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                Text(cal.name)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(onClick = { scope.launch { c.calendarSync.pushAll(); c.calendarSync.enqueueRefresh() } }) {
+            Icon(Icons.Rounded.Sync, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Sync now")
+        }
+    }
+}
+
+@Composable
+private fun Backup(c: AppContainer) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var message by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            message = runCatching { c.backup.export(context.contentResolver, uri) }
+                .fold({ "Exported $it tasks" }, { "Export failed: ${it.message}" })
+        }
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingImport = uri }
+
+    Heading("Backup")
+    Button(onClick = { export.launch("daybook-${LocalDate.now()}.json") }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Rounded.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Export JSON")
+    }
+    Spacer(Modifier.height(8.dp))
+    FilledTonalButton(onClick = { import.launch(arrayOf("application/json", "text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Rounded.Upload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Import JSON")
+    }
+    message?.let { Text(it, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium) }
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Replace all tasks?") },
+            text = { Text("Everything on this phone will be replaced by the backup.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    scope.launch {
+                        message = runCatching { c.backup.import(context.contentResolver, uri) }
+                            .fold({ c.rescheduleAll(); "Imported $it tasks" }, { "Import failed: ${it.message}" })
+                    }
+                }) { Text("Replace") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun Heading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun PermissionRow(label: String, granted: Boolean, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline, null,
+            tint = if (granted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+        )
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+    }
+}

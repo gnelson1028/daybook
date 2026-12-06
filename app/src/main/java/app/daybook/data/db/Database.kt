@@ -1,0 +1,170 @@
+package app.daybook.data.db
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
+import androidx.room.Upsert
+import androidx.sqlite.db.SupportSQLiteDatabase
+import app.daybook.data.model.CalendarEvent
+import app.daybook.data.model.DayTotal
+import app.daybook.data.model.FocusSession
+import app.daybook.data.model.Subtask
+import app.daybook.data.model.Task
+import app.daybook.data.model.TaskList
+import app.daybook.data.model.TaskTotal
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.Json
+
+class Converters {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @TypeConverter
+    fun subtasksToString(list: List<Subtask>): String = json.encodeToString(list)
+
+    @TypeConverter
+    fun stringToSubtasks(value: String): List<Subtask> =
+        if (value.isBlank()) emptyList() else json.decodeFromString(value)
+}
+
+@Dao
+interface TaskDao {
+    @Query("SELECT * FROM tasks WHERE dueDate = :day ORDER BY dueTime IS NULL, dueTime, id")
+    fun observeOn(day: Long): Flow<List<Task>>
+
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueDate < :today ORDER BY dueDate, dueTime")
+    fun observeOverdue(today: Long): Flow<List<Task>>
+
+    @Query("SELECT * FROM tasks WHERE dueDate BETWEEN :start AND :end ORDER BY dueDate, dueTime IS NULL, dueTime")
+    fun observeRange(start: Long, end: Long): Flow<List<Task>>
+
+    @Query("SELECT * FROM tasks WHERE listId = :listId ORDER BY status, dueDate IS NULL, dueDate, dueTime")
+    fun observeByList(listId: Long): Flow<List<Task>>
+
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' ORDER BY dueDate IS NULL, dueDate, dueTime")
+    fun observeOpen(): Flow<List<Task>>
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    fun observe(id: Long): Flow<Task?>
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun get(id: Long): Task?
+
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND dueTime IS NOT NULL AND reminder = 1")
+    suspend fun openWithTime(): List<Task>
+
+    @Query("SELECT * FROM tasks WHERE status = 'OPEN' AND (dueDate <= :today) ORDER BY dueDate < :today DESC, dueTime IS NULL, dueTime")
+    suspend fun openUpTo(today: Long): List<Task>
+
+    @Query("SELECT * FROM tasks")
+    suspend fun all(): List<Task>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(task: Task): Long
+
+    @Upsert
+    suspend fun upsert(task: Task): Long
+
+    @Query("UPDATE tasks SET googleEventId = :eventId WHERE id = :id")
+    suspend fun setEventId(id: Long, eventId: String?)
+
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE tasks SET listId = :to WHERE listId = :from")
+    suspend fun moveList(from: Long, to: Long)
+
+    @Query("DELETE FROM tasks")
+    suspend fun clear()
+}
+
+@Dao
+interface ListDao {
+    @Query("SELECT * FROM lists ORDER BY sortOrder, id")
+    fun observe(): Flow<List<TaskList>>
+
+    @Query("SELECT * FROM lists ORDER BY sortOrder, id")
+    suspend fun all(): List<TaskList>
+
+    @Upsert
+    suspend fun upsert(list: TaskList): Long
+
+    @Query("DELETE FROM lists WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM lists")
+    suspend fun clear()
+}
+
+@Dao
+interface FocusDao {
+    @Insert
+    suspend fun insert(session: FocusSession): Long
+
+    @Query("SELECT * FROM focus_sessions")
+    suspend fun all(): List<FocusSession>
+
+    @Query("SELECT day, SUM(seconds) AS seconds FROM focus_sessions WHERE day >= :fromDay GROUP BY day ORDER BY day")
+    fun observeDayTotals(fromDay: Long): Flow<List<DayTotal>>
+
+    @Query(
+        """SELECT f.taskId AS taskId, t.title AS title, SUM(f.seconds) AS seconds
+           FROM focus_sessions f LEFT JOIN tasks t ON t.id = f.taskId
+           WHERE f.day >= :fromDay GROUP BY f.taskId ORDER BY seconds DESC""",
+    )
+    fun observeTaskTotals(fromDay: Long): Flow<List<TaskTotal>>
+
+    @Query("DELETE FROM focus_sessions")
+    suspend fun clear()
+}
+
+@Dao
+interface EventDao {
+    @Query("SELECT * FROM calendar_events WHERE endMillis > :start AND startMillis < :end ORDER BY allDay DESC, startMillis")
+    fun observeRange(start: Long, end: Long): Flow<List<CalendarEvent>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(events: List<CalendarEvent>)
+
+    @Query("DELETE FROM calendar_events")
+    suspend fun clear()
+
+    @Transaction
+    suspend fun replaceAll(events: List<CalendarEvent>) {
+        clear()
+        insertAll(events)
+    }
+}
+
+@Database(
+    entities = [Task::class, TaskList::class, FocusSession::class, CalendarEvent::class],
+    version = 1,
+    exportSchema = true,
+)
+@TypeConverters(Converters::class)
+abstract class DaybookDatabase : RoomDatabase() {
+    abstract fun tasks(): TaskDao
+    abstract fun lists(): ListDao
+    abstract fun focus(): FocusDao
+    abstract fun events(): EventDao
+
+    companion object {
+        fun build(context: Context): DaybookDatabase =
+            Room.databaseBuilder(context, DaybookDatabase::class.java, "daybook.db")
+                .addCallback(object : Callback() {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("INSERT INTO lists (id, name, color, sortOrder) VALUES (1, 'Personal', 0, 0)")
+                        db.execSQL("INSERT INTO lists (id, name, color, sortOrder) VALUES (2, 'Work', 1, 1)")
+                        db.execSQL("INSERT INTO lists (id, name, color, sortOrder) VALUES (3, 'Projects', 2, 2)")
+                    }
+                })
+                .build()
+    }
+}

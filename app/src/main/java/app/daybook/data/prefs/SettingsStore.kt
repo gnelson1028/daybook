@@ -1,0 +1,109 @@
+package app.daybook.data.prefs
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore("settings")
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class AiProvider { CLAUDE, GEMINI }
+
+data class Settings(
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val overdueOnTop: Boolean = false,
+    val fullScreenAlarms: Boolean = true,
+    val alarmSound: Boolean = true,
+    val alarmVibrate: Boolean = true,
+    val fullScreenPrompted: Boolean = false,
+    val aiProvider: AiProvider = AiProvider.CLAUDE,
+    val claudeModel: String = DEFAULT_CLAUDE_MODEL,
+    val geminiModel: String = DEFAULT_GEMINI_MODEL,
+    val pomoFocusMin: Int = 25,
+    val pomoBreakMin: Int = 5,
+    val lastCalendarView: Int = 1,
+    val googleSync: Boolean = false,
+    val googleAccount: String? = null,
+    val googleTasksCalendarId: String? = null,
+    val googleShownCalendars: Set<String> = emptySet(),
+) {
+    companion object {
+        const val DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
+        const val DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+    }
+}
+
+class SettingsStore(private val context: Context) {
+    private object K {
+        val theme = stringPreferencesKey("theme")
+        val overdueOnTop = booleanPreferencesKey("overdue_top")
+        val fullScreen = booleanPreferencesKey("full_screen")
+        val sound = booleanPreferencesKey("sound")
+        val vibrate = booleanPreferencesKey("vibrate")
+        val fsPrompted = booleanPreferencesKey("fs_prompted")
+        val aiProvider = stringPreferencesKey("ai_provider")
+        val claudeModel = stringPreferencesKey("claude_model")
+        val geminiModel = stringPreferencesKey("gemini_model")
+        val pomoFocus = intPreferencesKey("pomo_focus")
+        val pomoBreak = intPreferencesKey("pomo_break")
+        val calView = intPreferencesKey("cal_view")
+        val gSync = booleanPreferencesKey("g_sync")
+        val gAccount = stringPreferencesKey("g_account")
+        val gTasksCal = stringPreferencesKey("g_tasks_cal")
+        val gShown = stringSetPreferencesKey("g_shown")
+    }
+
+    val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
+
+    suspend fun current(): Settings = settings.first()
+
+    private fun Preferences.toSettings() = Settings(
+        theme = this[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+        overdueOnTop = this[K.overdueOnTop] ?: false,
+        fullScreenAlarms = this[K.fullScreen] ?: true,
+        alarmSound = this[K.sound] ?: true,
+        alarmVibrate = this[K.vibrate] ?: true,
+        fullScreenPrompted = this[K.fsPrompted] ?: false,
+        aiProvider = this[K.aiProvider]?.let { runCatching { AiProvider.valueOf(it) }.getOrNull() } ?: AiProvider.CLAUDE,
+        claudeModel = this[K.claudeModel]?.takeIf { it.isNotBlank() } ?: Settings.DEFAULT_CLAUDE_MODEL,
+        geminiModel = this[K.geminiModel]?.takeIf { it.isNotBlank() } ?: Settings.DEFAULT_GEMINI_MODEL,
+        pomoFocusMin = this[K.pomoFocus] ?: 25,
+        pomoBreakMin = this[K.pomoBreak] ?: 5,
+        lastCalendarView = this[K.calView] ?: 1,
+        googleSync = this[K.gSync] ?: false,
+        googleAccount = this[K.gAccount],
+        googleTasksCalendarId = this[K.gTasksCal],
+        googleShownCalendars = this[K.gShown] ?: emptySet(),
+    )
+
+    suspend fun setTheme(v: ThemeMode) = context.dataStore.edit { it[K.theme] = v.name }
+    suspend fun setOverdueOnTop(v: Boolean) = context.dataStore.edit { it[K.overdueOnTop] = v }
+    suspend fun setFullScreenAlarms(v: Boolean) = context.dataStore.edit { it[K.fullScreen] = v }
+    suspend fun setAlarmSound(v: Boolean) = context.dataStore.edit { it[K.sound] = v }
+    suspend fun setAlarmVibrate(v: Boolean) = context.dataStore.edit { it[K.vibrate] = v }
+    suspend fun setFullScreenPrompted() = context.dataStore.edit { it[K.fsPrompted] = true }
+    suspend fun setAiProvider(v: AiProvider) = context.dataStore.edit { it[K.aiProvider] = v.name }
+    suspend fun setClaudeModel(v: String) = context.dataStore.edit { it[K.claudeModel] = v.trim() }
+    suspend fun setGeminiModel(v: String) = context.dataStore.edit { it[K.geminiModel] = v.trim() }
+    suspend fun setPomo(focus: Int, brk: Int) = context.dataStore.edit {
+        it[K.pomoFocus] = focus.coerceIn(1, 180)
+        it[K.pomoBreak] = brk.coerceIn(1, 60)
+    }
+    suspend fun setLastCalendarView(v: Int) = context.dataStore.edit { it[K.calView] = v }
+    suspend fun setGoogleSync(v: Boolean) = context.dataStore.edit { it[K.gSync] = v }
+    suspend fun setGoogleAccount(v: String?) = context.dataStore.edit {
+        if (v == null) it.remove(K.gAccount) else it[K.gAccount] = v
+    }
+    suspend fun setGoogleTasksCalendar(v: String?) = context.dataStore.edit {
+        if (v == null) it.remove(K.gTasksCal) else it[K.gTasksCal] = v
+    }
+    suspend fun setGoogleShownCalendars(v: Set<String>) = context.dataStore.edit { it[K.gShown] = v }
+}
