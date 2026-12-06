@@ -225,10 +225,6 @@ private fun MiniMonth(ym: YearMonth, today: LocalDate, busy: Set<LocalDate>, fir
                                 Text(
                                     "${d.dayOfMonth}",
                                     fontSize = 8.sp,
-                                    lineHeight = 8.sp,
-                                    style = androidx.compose.ui.text.TextStyle(
-                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                                    ),
                                     color = if (isToday) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -422,7 +418,6 @@ private fun TimeGridPager(
     SyncPager(pager, target, { base.plusDays(((it - CENTER) * days).toLong()) }) { start ->
         onSelect(if (days == 7 && !today.isBefore(start) && today.isBefore(start.plusDays(7))) today else start)
     }
-    val is24 = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)
     val vScroll = rememberScrollState(initial = with(androidx.compose.ui.platform.LocalDensity.current) { (HOUR * 7).roundToPx() })
 
     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
@@ -472,8 +467,7 @@ private fun TimeGridPager(
                         (0 until 24).forEach { h ->
                             Box(Modifier.height(HOUR).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                                 if (h > 0) Text(
-                                    hourLabel(h, is24),
-                                    maxLines = 1,
+                                    Fmt.time(LocalTime.of(h, 0)),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -522,9 +516,3 @@ private fun eventColor(e: CalendarEvent) =
 @OptIn(ExperimentalFoundationApi::class)
 internal fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: (() -> Unit)? = null) =
     combinedClickable(onClick = onClick, onLongClick = onLongClick)
-
-/** "9 AM" / "21" style hour label that fits the narrow time column. */
-private fun hourLabel(h: Int, is24: Boolean): String {
-    val pattern = if (is24) "H:00" else "h a"
-    return LocalTime.of(h, 0).format(java.time.format.DateTimeFormatter.ofPattern(pattern))
-}

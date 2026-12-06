@@ -24,9 +24,15 @@ android {
     // Optional upload key: create keystore.properties (git-ignored) with storeFile, storePassword,
     // keyAlias, keyPassword. Without it, release builds are unsigned (fine for Play App Signing tools).
     val keystoreFile = rootProject.file("keystore.properties")
-    if (keystoreFile.exists()) {
-        val props = Properties().apply { keystoreFile.inputStream().use { load(it) } }
-        signingConfigs {
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+        if (keystoreFile.exists()) {
+            val props = Properties().apply { keystoreFile.inputStream().use { load(it) } }
             create("upload") {
                 storeFile = rootProject.file(props.getProperty("storeFile"))
                 storePassword = props.getProperty("storePassword")
@@ -37,6 +43,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
         release {
             if (keystoreFile.exists()) signingConfig = signingConfigs.getByName("upload")
             // R8 is off: the Anthropic SDK relies on Jackson reflection.
