@@ -13,6 +13,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.daybook.MainActivity
 import app.daybook.R
+import app.daybook.data.model.ReminderPlan
+import app.daybook.data.model.ReminderStage
 import app.daybook.data.model.Task
 import app.daybook.data.prefs.Settings
 import java.time.format.DateTimeFormatter
@@ -100,7 +102,10 @@ class ReminderNotifier(private val context: Context) {
     private fun post(task: Task, quiet: Boolean, settings: Settings) {
         val fullScreen = !quiet && settings.fullScreenAlarms && Channels.canUseFullScreen(context)
         val today = java.time.LocalDate.now()
+        val now = System.currentTimeMillis()
+        val stage = ReminderPlan.stage(task, now)
         val whenText = listOfNotNull(
+            ReminderPlan.startsIn(task, now),
             task.date?.takeIf { it != today }?.let { app.daybook.ui.common.Fmt.relative(it, today) },
             task.time?.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)),
         ).joinToString(" · ")
@@ -125,14 +130,18 @@ class ReminderNotifier(private val context: Context) {
             .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
-            // Stays until Done / Snooze / Tomorrow; alerts once (one sound, no ringing loop).
+            // Stays until Done / Snooze (or Got it) / Tomorrow; alerts once (one sound, no ringing loop).
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setSilent(quiet)
             .addAction(0, "Done", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.DONE))
+        if (stage == ReminderStage.EARLY_MORE_COMING) {
+            // An early heads-up with another reminder still to come: nothing to snooze.
+            builder.addAction(0, "Got it", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.GOT_IT))
+        } else {
             // Snooze opens the reminder card with the snooze choices (10 min … pick a time).
-            .addAction(
+            builder.addAction(
                 0, "Snooze",
                 PendingIntent.getActivity(
                     context, notificationId(task.id) + 500_000,
@@ -140,7 +149,8 @@ class ReminderNotifier(private val context: Context) {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 ),
             )
-            .addAction(0, "Tomorrow", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.TOMORROW))
+        }
+        builder.addAction(0, "Tomorrow", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.TOMORROW))
 
         if (fullScreen) {
             val alarm = PendingIntent.getActivity(

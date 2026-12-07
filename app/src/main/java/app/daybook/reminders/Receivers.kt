@@ -65,6 +65,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                     else c.taskService.snooze(id, intent.getIntExtra(EXTRA_MINUTES, 10))
                 }
                 TOMORROW -> c.taskService.moveToTomorrow(id)
+                // GOT_IT: an early heads-up was seen; the next reminder is already scheduled.
             }
         }
     }
@@ -73,11 +74,12 @@ class ReminderActionReceiver : BroadcastReceiver() {
         const val DONE = "app.daybook.DONE"
         const val SNOOZE = "app.daybook.SNOOZE"
         const val TOMORROW = "app.daybook.TOMORROW"
+        const val GOT_IT = "app.daybook.GOT_IT"
         const val EXTRA_MINUTES = "minutes"
         const val EXTRA_UNTIL = "until"
 
         fun pending(context: Context, taskId: Long, action: String): PendingIntent {
-            val code = (taskId.toInt() * 4) + when (action) { DONE -> 1; SNOOZE -> 2; else -> 3 }
+            val code = (taskId.toInt() * 4) + when (action) { GOT_IT -> 0; DONE -> 1; SNOOZE -> 2; else -> 3 }
             return PendingIntent.getBroadcast(
                 context, code,
                 Intent(context, ReminderActionReceiver::class.java).setAction(action)

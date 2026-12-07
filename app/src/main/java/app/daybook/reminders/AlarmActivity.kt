@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.flow.first
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import app.daybook.container
+import app.daybook.data.model.ReminderPlan
+import app.daybook.data.model.ReminderStage
 import app.daybook.data.model.Task
 import app.daybook.data.model.TaskList
 import app.daybook.ui.common.Dot
@@ -221,6 +224,14 @@ private fun ReminderCard(
 ) {
     // 0 = main buttons, 1 = snooze choices, 2 = pick a time (all inside this one card).
     var mode by remember { mutableStateOf(if (startWithSnooze) 1 else 0) }
+    // The buttons depend on how long until the task starts, so keep the clock fresh.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) { kotlinx.coroutines.delay(15_000); now = System.currentTimeMillis() }
+    }
+    val stage = task?.let { ReminderPlan.stage(it, now) } ?: ReminderStage.DUE
+    val startsIn = task?.let { ReminderPlan.startsIn(it, now) }
+    val start = task?.startMillis()
     // Pop in with a gentle spring.
     val scale = remember { Animatable(0.92f) }
     LaunchedEffect(Unit) { scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) }
@@ -259,6 +270,10 @@ private fun ReminderCard(
                 }
 
                 Spacer(Modifier.height(20.dp))
+                if (startsIn != null) {
+                    Text(startsIn, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(4.dp))
+                }
                 Text(
                     task?.title.orEmpty(),
                     style = MaterialTheme.typography.headlineSmall,
@@ -313,7 +328,13 @@ private fun ReminderCard(
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                FilledTonalButton(
+                                if (stage == ReminderStage.EARLY_MORE_COMING) {
+                                    // Another reminder is on its way, so there's nothing to snooze.
+                                    FilledTonalButton(
+                                        onClick = { onAction(ReminderActionReceiver.GOT_IT) {} },
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                    ) { Text("Got it", maxLines = 1) }
+                                } else FilledTonalButton(
                                     onClick = { mode = 1 },
                                     modifier = Modifier.weight(1f).height(48.dp),
                                 ) {
@@ -334,7 +355,15 @@ private fun ReminderCard(
                                 Text("Remind me again", style = MaterialTheme.typography.titleMedium)
                             }
                             Spacer(Modifier.height(8.dp))
-                            val minutes = listOf(10 to "10 min", 30 to "30 min", 60 to "1 hour", 180 to "3 hours")
+                            // Before the start: "At start" first, then only snoozes that end before it.
+                            if (start != null && start > now) {
+                                Button(
+                                    onClick = { onAction(ReminderActionReceiver.SNOOZE) { putExtra(ReminderActionReceiver.EXTRA_UNTIL, start) } },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                ) { Text("At start · ${task?.time?.let(Fmt::time).orEmpty()}", maxLines = 1) }
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            val minutes = (task?.let { ReminderPlan.snoozeChoices(it, now) } ?: listOf(10, 30, 60, 180)).map { it to snoozeLabel(it) }
                             minutes.chunked(2).forEach { row ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                                     row.forEach { (m, label) ->
@@ -356,6 +385,7 @@ private fun ReminderCard(
                         }
                     } else {
                         PickTime(
+                            start = start,
                             onBack = { mode = 1 },
                             onSet = { millis -> onAction(ReminderActionReceiver.SNOOZE) { putExtra(ReminderActionReceiver.EXTRA_UNTIL, millis) } },
                         )
@@ -367,9 +397,15 @@ private fun ReminderCard(
 }
 
 @Composable
-private fun PickTime(onBack: () -> Unit, onSet: (Long) -> Unit) {
-    val start = remember { LocalTime.now().plusHours(1).withMinute(0) }
-    val state = rememberTimePickerState(start.hour, start.minute)
+private fun PickTime(start: Long?, onBack: () -> Unit, onSet: (Long) -> Unit) {
+    val initial = remember { LocalTime.now().plusHours(1).withMinute(0) }
+    val state = rememberTimePickerState(initial.hour, initial.minute)
+    fun picked(): Long {
+        val now = LocalDateTime.now()
+        var at = now.toLocalDate().atTime(state.hour, state.minute)
+        if (!at.isAfter(now)) at = at.plusDays(1)
+        return at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
@@ -378,16 +414,19 @@ private fun PickTime(onBack: () -> Unit, onSet: (Long) -> Unit) {
         Spacer(Modifier.height(12.dp))
         TimeInput(state = state)
         Spacer(Modifier.height(8.dp))
+        // Snoozing past the start moves the task there, so say so.
+        val moves = start != null && picked() > start
         Button(
-            onClick = {
-                val now = LocalDateTime.now()
-                var at = now.toLocalDate().atTime(state.hour, state.minute)
-                if (!at.isAfter(now)) at = at.plusDays(1)
-                onSet(at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
-            },
+            onClick = { onSet(picked()) },
             modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Set reminder") }
+        ) { Text(if (moves) "Move task to ${Fmt.time(LocalTime.of(state.hour, state.minute))}" else "Set reminder", maxLines = 1) }
     }
+}
+
+private fun snoozeLabel(minutes: Int) = when {
+    minutes < 60 -> "$minutes min"
+    minutes == 60 -> "1 hour"
+    else -> "${minutes / 60} hours"
 }
 
 @Composable

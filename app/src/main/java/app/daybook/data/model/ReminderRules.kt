@@ -112,8 +112,60 @@ data class NagRule(
     }
 }
 
+/** Where a reminder stands against the task's start; decides which buttons the reminder shows. */
+enum class ReminderStage {
+    /** An early heads-up with another reminder still to come: "Got it" instead of Snooze. */
+    EARLY_MORE_COMING,
+    /** The last heads-up before a timed task starts: Snooze, first choice "At start". */
+    LAST_EARLY,
+    /** At or after the start (or nothing else to wait for): Snooze as usual. */
+    DUE,
+}
+
 /** Works out when a task should alert next. */
 object ReminderPlan {
+    /** A reminder this close to the start counts as "at the time" (alarms can run a little late). */
+    private const val SLACK = 60_000L
+
+    /** Which kind of reminder is showing for [task] at [now]. */
+    fun stage(task: Task, now: Long, zone: ZoneId = ZoneId.systemDefault()): ReminderStage {
+        val anchor = task.anchorMillis(zone) ?: return ReminderStage.DUE
+        if (now >= anchor - SLACK) return ReminderStage.DUE
+        // A constant reminder starts alerting at the start, so that's always another one coming.
+        val more = task.constant || task.reminderTimes(zone).any { it > now + SLACK && it <= anchor }
+        return when {
+            more -> ReminderStage.EARLY_MORE_COMING
+            task.time == null -> ReminderStage.DUE // no start time to snooze up to
+            else -> ReminderStage.LAST_EARLY
+        }
+    }
+
+    /** Snooze lengths (minutes) to offer; before the start, only ones that still end before it. */
+    fun snoozeChoices(task: Task, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Int> {
+        val usual = listOf(10, 30, 60, 180)
+        val start = task.startMillis(zone) ?: return usual
+        val left = (start - now) / 60_000L
+        if (left <= 0) return usual
+        val fit = if (left > 30) usual else listOf(5, 10, 15, 20)
+        return fit.filter { it < left }
+    }
+
+    /** "Starts in 15 min" for an early reminder, or null once the task is due. */
+    fun startsIn(task: Task, now: Long, zone: ZoneId = ZoneId.systemDefault()): String? {
+        val anchor = task.anchorMillis(zone) ?: return null
+        val minutes = ((anchor - now + 30_000) / 60_000L).toInt()
+        if (minutes <= 0) return null
+        val word = if (task.time == null) "Due in" else "Starts in"
+        val h = minutes / 60
+        val m = minutes % 60
+        val span = when {
+            minutes < 60 -> "$minutes min"
+            minutes < 24 * 60 -> if (m == 0) "$h hr" else "$h hr $m min"
+            else -> ((minutes + 12 * 60) / (24 * 60)).let { d -> if (d == 1) "1 day" else "$d days" }
+        }
+        return "$word $span"
+    }
+
     /**
      * The next alert strictly after [now]: a pending snooze holds everything else back; otherwise
      * the earliest of the task's upcoming reminders and, for a constant reminder, the next nag.
