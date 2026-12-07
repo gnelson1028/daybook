@@ -47,7 +47,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -253,7 +252,12 @@ private fun ReminderCard(
                     Box(
                         Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.EventAvailable, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+                    ) {
+                        Icon(
+                            androidx.compose.ui.res.painterResource(app.daybook.R.drawable.ic_notification), null,
+                            Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
                     Spacer(Modifier.width(10.dp))
                     Text("Daybook", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                     if (position != null) {

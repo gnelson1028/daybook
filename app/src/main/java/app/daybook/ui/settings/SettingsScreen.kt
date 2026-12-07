@@ -30,12 +30,16 @@ import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.key
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import app.daybook.data.model.TaskList
 import app.daybook.ui.common.Dot
 import app.daybook.ui.common.ListDialog
+import app.daybook.ui.theme.AppIcon
 import app.daybook.ui.theme.Palette
 import app.daybook.ui.theme.listColor
 import sh.calvin.reorderable.ReorderableColumn
@@ -287,6 +291,67 @@ private fun ThemeTab(c: AppContainer, s: Settings) {
                 Text(p.label, style = MaterialTheme.typography.labelMedium)
             }
         }
+    }
+    AppIconSection()
+}
+
+/** Picks the home-screen icon. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppIconSection() {
+    val context = LocalContext.current
+    var current by remember { mutableStateOf(AppIcon.current(context)) }
+    Heading("App icon")
+    Text(
+        "Your home screen can take a few seconds to update. If Daybook disappears from it, add it again from the app list.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 12.dp),
+    )
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        maxItemsInEachRow = 4,
+    ) {
+        AppIcon.entries.forEach { icon ->
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    .clickable {
+                        if (icon != current) {
+                            AppIcon.apply(context, icon)
+                            current = icon
+                        }
+                    }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AppIconPreview(icon, selected = icon == current)
+                Spacer(Modifier.height(6.dp))
+                Text(icon.label, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        // Keep the last row's tiles the same width as the others.
+        repeat((4 - AppIcon.entries.size % 4) % 4) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+@Composable
+private fun AppIconPreview(icon: AppIcon, selected: Boolean) {
+    val ring = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.size(56.dp)
+            .then(if (selected) Modifier.border(3.dp, ring, RoundedCornerShape(19.dp)) else Modifier)
+            .padding(5.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(icon.background),
+    ) {
+        // Launchers show the middle two-thirds of the artwork, so zoom in to match.
+        Image(
+            painterResource(icon.foreground),
+            contentDescription = icon.label,
+            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
+        )
     }
 }
 

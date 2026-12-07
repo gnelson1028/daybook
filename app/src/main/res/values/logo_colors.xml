@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated: launcher icon backgrounds. -->
+<resources>
+    <color name="logo_bell_bg">#FF2A1C15</color>
+    <color name="logo_checkbox_bg">#FF2A1C15</color>
+    <color name="logo_clock_bg">#FF2A1C15</color>
+    <color name="logo_dial_bg">#FF2A1C15</color>
+    <color name="logo_journal_bg">#FF2A1C15</color>
+    <color name="logo_sunrise_bg">#FFB85C38</color>
+    <color name="logo_book_bg">#FF25302A</color>
+</resources>
