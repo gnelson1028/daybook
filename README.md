@@ -3,6 +3,15 @@
 A personal task reminder app for Android. Native Kotlin, Jetpack Compose, Material 3.
 Everything runs on the phone: no backend, no Firebase.
 
+## Install
+Download `Daybook.apk` from the [releases page](https://github.com/gnelson1028/daybook-releases/releases/latest)
+and open it on your phone (Android 8.0 or newer). After that, Daybook checks for updates itself
+and installs them with your OK.
+
+**Official builds** come only from that releases page and are signed with the author's key, so
+Android installs an update only if it really comes from the same author. Copies built by others
+are welcome under the licence below, but they're separate apps and can't update this one.
+
 ## Features
 - **Today**: large date, today's tasks and Google events by time, a 7-day strip with counts
   (tap a day to expand it inline), overdue tasks with their original date in red (bottom by
@@ -16,9 +25,10 @@ Everything runs on the phone: no backend, no Firebase.
 - **Tasks**: title, date, optional time, notes, checklist, list, repeat (daily, weekdays, weekly,
   monthly, custom). Quick add understands `dentist tomorrow 3pm`, `pay rent dec 15`,
   `standup every monday 9:30 #work`, `follow up in 3 days`.
-- **Reminders**: exact alarms, a full-screen alarm over the lock screen with *Done / Snooze 10 min /
-  Tomorrow*, optional sound and vibration, a heads-up notification fallback with the same buttons,
-  and rescheduling after reboot, app update or time-zone change.
+- **Reminders**: several per task (at the time, minutes, hours, days or weeks before), an optional
+  *constant* reminder that repeats until done, and default reminders per list. A reminder card
+  over the lock screen with *Done / Snooze / Tomorrow* (early heads-ups show *Got it* instead),
+  a choice of sounds, and rescheduling after reboot, app update or time-zone change.
 - **Focus**: Pomo (adjustable focus/break, default 25/5, circular timer, optional linked task) and
   Stopwatch, each with an ongoing notification. Sessions are saved with totals per day and per task.
 - **AI capture** (Claude or Gemini): mic → Android speech recogniser → AI; camera/photo → AI.
@@ -87,3 +97,7 @@ MCP-backed store, implement `TaskRepository` and swap it in `AppContainer` (`Day
 Notifications, exact alarms (`USE_EXACT_ALARM`; reminders are the app's core function),
 full-screen intents (opened once on first launch on Android 14+ if not granted), boot completed,
 vibrate, internet.
+
+## License
+[MIT](LICENSE): free to use, copy, modify and share, including in your own apps, as long as the
+copyright and licence notice stay with it.
