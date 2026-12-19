@@ -1,5 +1,6 @@
 package app.daybook.domain
 
+import app.daybook.data.model.Subtask
 import app.daybook.data.model.Task
 import app.daybook.data.model.TaskStatus
 import app.daybook.data.repo.TaskRepository
@@ -119,6 +120,14 @@ class TaskService(
         if (index !in subs.indices) return
         subs[index] = subs[index].copy(done = !subs[index].done)
         repo.upsert(task.copy(subtasks = subs))
+    }
+
+    /** The editor's checklist, saved as soon as an item is ticked (no Save needed). */
+    suspend fun setSubtasks(id: Long, subtasks: List<Subtask>) {
+        val task = repo.get(id) ?: return
+        if (task.subtasks == subtasks) return
+        repo.upsert(task.copy(subtasks = subtasks))
+        repo.get(id)?.let { effects.onChanged(it) }
     }
 
     /** Drag-to-reorder: the first id is the highest priority. */

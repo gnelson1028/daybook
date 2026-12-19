@@ -38,7 +38,7 @@ class AlarmReceiver : BroadcastReceiver() {
             c.notifier.show(task, settings)
             // Set the next one: a later reminder, or the next nudge of a constant reminder.
             c.alarms.schedule(task, settings.nag)
-            kotlinx.coroutines.delay(2_500) // let the short sound finish before the receiver ends
+            kotlinx.coroutines.delay(3_000) // let the sound finish and the card's fallback check run before the receiver ends
         }
     }
 

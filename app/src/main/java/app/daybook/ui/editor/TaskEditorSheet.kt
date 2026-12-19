@@ -69,6 +69,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,6 +131,8 @@ fun TaskEditorSheet(
     onSave: (Task) -> Unit,
     onDelete: ((Task) -> Unit)?,
     onDismiss: () -> Unit,
+    /** An existing task's checklist, saved straight away when an item is ticked. */
+    onChecklistChange: ((List<Subtask>) -> Unit)? = null,
 ) {
     val isNew = initial.id == 0L && initial.title.isBlank()
     var title by remember { mutableStateOf(initial.title) }
@@ -138,6 +151,10 @@ fun TaskEditorSheet(
     var showCustomReminder by remember { mutableStateOf(false) }
     val subtasks = remember { mutableStateListOf<Subtask>().apply { addAll(initial.subtasks) } }
     var newSub by remember { mutableStateOf("") }
+    // The checklist as last saved (ticks save at once), so they don't count as unsaved changes.
+    var savedSubs by remember { mutableStateOf(initial.subtasks) }
+    var askDelete by remember { mutableStateOf(false) }
+    var closed by remember { mutableStateOf(false) }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
 
@@ -180,15 +197,60 @@ fun TaskEditorSheet(
         ).withRepeat(effRepeat)
     }
 
+    // Anything typed or picked that Save hasn't stored yet.
+    val dirty = if (isNew) {
+        title.isNotBlank() || notes.isNotBlank() || subtasks.isNotEmpty() || newSub.isNotBlank()
+    } else {
+        title != initial.title || notes != initial.notes || date != initial.date || time != initial.time ||
+            listId != initial.listId || repeat != initial.repeat ||
+            (reminderTouched && (reminders != initial.reminders || constant != initial.constant)) ||
+            subtasks.toList() != savedSubs || newSub.isNotBlank()
+    }
+    /** Closing the card by swipe, tap outside or Back keeps what was typed (Cancel throws it away). */
+    fun closeAndKeep() {
+        if (closed) return
+        closed = true
+        if (dirty && title.isNotBlank()) onSave(build()) else onDismiss()
+    }
+    val closeNow by rememberUpdatedState(::closeAndKeep)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (isNew) runCatching { focus.requestFocus() } }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    // Swipe down closes the card when the swipe starts with the card already scrolled to the top.
+    // A gentle scroll back up from further down (keyboard open or not) stops at the top, so a slow
+    // drag can't pull the card closed by accident; a second swipe from the top closes it. A strong
+    // flick that still has plenty of speed when it reaches the top closes it straight away.
+    val scroll = rememberScrollState()
+    var startedAtTop by remember { mutableStateOf(true) }
+    val flickSpeed = with(LocalDensity.current) { 2_000.dp.toPx() }
+    val keepOpen = remember(sheet) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (!startedAtTop && available.y > 0f) Offset(0f, available.y) else Offset.Zero
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (startedAtTop || available.y <= 0f) return Velocity.Zero
+                if (available.y >= flickSpeed) {
+                    sheet.hide()
+                    closeNow()
+                }
+                return Velocity(0f, available.y)
+            }
+        }
+    }
+    ModalBottomSheet(onDismissRequest = ::closeAndKeep, sheetState = sheet) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        startedAtTop = scroll.value == 0
+                    }
+                }
+                .nestedScroll(keepOpen)
+                .verticalScroll(scroll)
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .imePadding(),
@@ -306,7 +368,14 @@ fun TaskEditorSheet(
             SectionLabel(Icons.Rounded.Checklist, "Checklist")
             subtasks.forEachIndexed { i, s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = s.done, onCheckedChange = { subtasks[i] = s.copy(done = it) })
+                    Checkbox(checked = s.done, onCheckedChange = {
+                        subtasks[i] = s.copy(done = it)
+                        // Ticking saves right away for a task that already exists.
+                        if (onChecklistChange != null && !isNew) {
+                            savedSubs = subtasks.toList()
+                            onChecklistChange(savedSubs)
+                        }
+                    })
                     BasicTextField(
                         value = s.text,
                         onValueChange = { subtasks[i] = s.copy(text = it) },
@@ -369,7 +438,7 @@ fun TaskEditorSheet(
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {
-                    IconButton(onClick = { onDelete(initial) }) {
+                    IconButton(onClick = { askDelete = true }) {
                         Icon(Icons.Rounded.DeleteOutline, "Delete", tint = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -380,6 +449,20 @@ fun TaskEditorSheet(
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    if (askDelete && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { askDelete = false },
+            title = { Text("Delete this task?") },
+            text = { Text("\u201c${initial.title}\u201d and its reminders will be deleted. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = { askDelete = false; closed = true; onDelete(initial) }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { askDelete = false }) { Text("Cancel") } },
+        )
     }
 
     if (showDate) {

@@ -290,6 +290,7 @@ fun DaybookRoot(c: AppContainer, settings: Settings, requests: StateFlow<LaunchR
             onSave = { saved -> editing = null; scope.launch { c.taskService.save(saved) } },
             onDelete = if (t.id != 0L) { task -> editing = null; scope.launch { c.taskService.delete(task.id) } } else null,
             onDismiss = { editing = null },
+            onChecklistChange = if (t.id != 0L) { subs -> scope.launch { c.taskService.setSubtasks(t.id, subs) } } else null,
         )
     }
 

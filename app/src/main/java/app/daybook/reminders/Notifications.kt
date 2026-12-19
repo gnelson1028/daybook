@@ -11,7 +11,12 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import app.daybook.MainActivity
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import app.daybook.R
 import app.daybook.data.model.ReminderPlan
 import app.daybook.data.model.ReminderStage
@@ -83,8 +88,17 @@ class ReminderNotifier(private val context: Context) {
         val cardDirect = AlarmActivity.visible || (settings.popupOverApps && Channels.canDrawOverApps(context) && isInUse())
         if (cardDirect) {
             post(task, quiet = true, settings = settings)
-            runCatching { context.startActivity(AlarmActivity.intent(context, task.id)) }
-                .onFailure { post(task, quiet = false, settings = settings) }
+            val alreadyOpen = AlarmActivity.visible
+            val intent = AlarmActivity.intent(context, task.id)
+            if (alreadyOpen) runCatching { context.startActivity(intent) } else OverApps.start(context, intent)
+            // Android can refuse the launch without any error (it just doesn't open). If the card
+            // isn't up shortly, fall back to a normal pop-up notification so the reminder isn't missed.
+            main.postDelayed({
+                if (!AlarmActivity.visible) {
+                    cancel(task.id)
+                    post(task, quiet = false, settings = settings)
+                }
+            }, 2_000)
         } else {
             // Post it fresh, so a repeat (constant reminder) pops up and opens the card again.
             cancel(task.id)
@@ -110,10 +124,11 @@ class ReminderNotifier(private val context: Context) {
             task.time?.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)),
         ).joinToString(" · ")
 
+        // Tapping the notification shows the reminder card (read-only, with Done / Snooze / Tomorrow),
+        // not the task editor. The same intent is the full-screen intent below.
         val open = PendingIntent.getActivity(
             context, notificationId(task.id),
-            Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_TASK_ID, task.id)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            AlarmActivity.intent(context, task.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val channel = if (quiet) Channels.WAITING else Channels.REMINDER
@@ -152,14 +167,7 @@ class ReminderNotifier(private val context: Context) {
         }
         builder.addAction(0, "Tomorrow", ReminderActionReceiver.pending(context, task.id, ReminderActionReceiver.TOMORROW))
 
-        if (fullScreen) {
-            val alarm = PendingIntent.getActivity(
-                context, notificationId(task.id),
-                AlarmActivity.intent(context, task.id),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            builder.setFullScreenIntent(alarm, true)
-        }
+        if (fullScreen) builder.setFullScreenIntent(open, true)
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(notificationId(task.id), builder.build())
     }
@@ -170,5 +178,35 @@ class ReminderNotifier(private val context: Context) {
         return power.isInteractive && !keyguard.isKeyguardLocked
     }
 
+    private val main = Handler(Looper.getMainLooper())
+
     fun cancel(taskId: Long) = NotificationManagerCompat.from(context).cancel(notificationId(taskId))
+}
+
+/**
+ * Opens the reminder card over whatever app is in use. Since Android 15, "Display over other apps"
+ * only allows starting a screen from the background while one of the app's overlay windows is
+ * visible, so a 1-pixel invisible window is shown for a moment around the launch.
+ */
+private object OverApps {
+    private val main = Handler(Looper.getMainLooper())
+
+    fun start(context: Context, intent: Intent) = main.post {
+        val app = context.applicationContext
+        val wm = app.getSystemService(WindowManager::class.java)
+        val view = View(app)
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        val added = runCatching { wm.addView(view, params) }.isSuccess
+        // Give the window a moment to be on screen before launching.
+        main.postDelayed({
+            runCatching { app.startActivity(intent) }
+            if (added) main.postDelayed({ runCatching { wm.removeView(view) } }, 1_500)
+        }, if (added) 250 else 0)
+    }
 }
