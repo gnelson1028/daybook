@@ -471,6 +471,9 @@ private fun Reminders(c: AppContainer, s: Settings) {
             context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
         }
     }
+    PermissionRow("Reminders pop on screen", Channels.reminderChannelOk(context)) {
+        context.startActivity(Channels.fixIntent(context, app.daybook.reminders.LockScreenProblem.CHANNEL_TURNED_DOWN))
+    }
     PermissionRow("Display over other apps", Channels.canDrawOverApps(context)) {
         context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
     }

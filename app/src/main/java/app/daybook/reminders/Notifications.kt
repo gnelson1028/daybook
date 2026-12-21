@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import android.graphics.PixelFormat
 import android.os.Handler
+import android.util.Log
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
@@ -65,6 +66,45 @@ object Channels {
 
     fun canUseFullScreen(context: Context): Boolean =
         if (Build.VERSION.SDK_INT >= 34) context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent() else true
+
+    /** The Reminders category can pop up (and so open the card over the lock screen). */
+    fun reminderChannelOk(context: Context): Boolean {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (!nm.areNotificationsEnabled()) return false
+        val ch = nm.getNotificationChannel(REMINDER) ?: return true
+        return ch.importance >= NotificationManager.IMPORTANCE_HIGH
+    }
+
+    /** Why the reminder card can't open over the lock screen, or null if nothing is in the way. */
+    fun lockScreenProblem(context: Context, settings: Settings): LockScreenProblem? = when {
+        !settings.fullScreenAlarms -> null
+        !canPost(context) -> LockScreenProblem.NOTIFICATIONS_OFF
+        !reminderChannelOk(context) -> LockScreenProblem.CHANNEL_TURNED_DOWN
+        !canUseFullScreen(context) -> LockScreenProblem.FULL_SCREEN_NOT_ALLOWED
+        else -> null
+    }
+
+    /** The system screen where [problem] is fixed. */
+    fun fixIntent(context: Context, problem: LockScreenProblem): Intent = when (problem) {
+        LockScreenProblem.NOTIFICATIONS_OFF ->
+            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+        LockScreenProblem.CHANNEL_TURNED_DOWN ->
+            Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, REMINDER)
+        LockScreenProblem.FULL_SCREEN_NOT_ALLOWED ->
+            if (Build.VERSION.SDK_INT >= 34) {
+                Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${context.packageName}"))
+            } else Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
+
+enum class LockScreenProblem(val message: String, val action: String) {
+    NOTIFICATIONS_OFF("Notifications are off, so reminders can't show up.", "Turn on"),
+    CHANNEL_TURNED_DOWN("The Reminders notification category isn't set to pop on screen, so the reminder card can't open over the lock screen.", "Fix"),
+    FULL_SCREEN_NOT_ALLOWED("Android isn't letting Daybook open the reminder card over the lock screen. Allow full-screen notifications for Daybook.", "Allow"),
 }
 
 class ReminderNotifier(private val context: Context) {
@@ -115,6 +155,14 @@ class ReminderNotifier(private val context: Context) {
 
     private fun post(task: Task, quiet: Boolean, settings: Settings) {
         val fullScreen = !quiet && settings.fullScreenAlarms && Channels.canUseFullScreen(context)
+        if (!quiet) {
+            // One line per reminder, so `adb logcat -s Daybook` shows why the card did or didn't open.
+            Log.i(
+                "Daybook",
+                "reminder ${task.id}: fullScreen=$fullScreen (setting=${settings.fullScreenAlarms}, " +
+                    "allowed=${Channels.canUseFullScreen(context)}, channelOk=${Channels.reminderChannelOk(context)})",
+            )
+        }
         val today = java.time.LocalDate.now()
         val now = System.currentTimeMillis()
         val stage = ReminderPlan.stage(task, now)

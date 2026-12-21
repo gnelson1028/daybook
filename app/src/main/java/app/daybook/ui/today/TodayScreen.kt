@@ -104,6 +104,10 @@ fun TodayScreen(
             }
         }
 
+        item(key = "reminder_setup") {
+            app.daybook.ui.common.ReminderSetupBanner(settings, Modifier.padding(bottom = 8.dp))
+        }
+
         fun overdueSection() {
             if (overdue.isEmpty()) return
             item(key = "overdue_h") { SectionHeader("Overdue · ${overdue.size}", color = Overdue) }
