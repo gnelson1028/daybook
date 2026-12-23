@@ -44,6 +44,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() { super.onStart(); inForeground = true }
+    override fun onStop() { super.onStop(); inForeground = false }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -75,5 +78,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TASK_ID = "task_id"
         const val EXTRA_TAB = "tab"
+
+        /** Daybook is on screen, so it may open the focus card directly. */
+        @Volatile var inForeground = false
+            private set
     }
 }

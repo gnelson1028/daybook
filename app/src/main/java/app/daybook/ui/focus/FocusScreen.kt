@@ -151,7 +151,12 @@ private fun Pomo(s: FocusState, now: Long, settings: Settings, c: AppContainer, 
     Ring(progress, ringColor) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                if (s.pomo == RunState.IDLE) "Focus" else if (s.phase == Phase.FOCUS) "Focus" else "Break",
+                when {
+                    s.pomo == RunState.IDLE -> "Focus"
+                    s.pomo == RunState.ENDED -> if (s.phase == Phase.FOCUS) "Focus done" else "Break over"
+                    s.phase == Phase.FOCUS -> "Focus"
+                    else -> "Break"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = ringColor,
             )
@@ -165,6 +170,17 @@ private fun Pomo(s: FocusState, now: Long, settings: Settings, c: AppContainer, 
         onPlayPause = { scope.launch { if (s.pomo == RunState.RUNNING) c.focusTimer.pausePomo() else c.focusTimer.startPomo() } },
         onStop = { scope.launch { c.focusTimer.stopPomo() } },
     )
+    if (s.pomo == RunState.ENDED) {
+        // The phase ended and the timer waits: ▶ starts the next one.
+        Spacer(Modifier.height(16.dp))
+        Text(
+            if (s.phase == Phase.FOCUS) "Tap ▶ to start your ${settings.pomoBreakMin} min break" else "Tap ▶ to start the next focus",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        AssistChip(onClick = { c.focusTimer.extend() }, label = { Text("+${FocusTimer.EXTEND_MIN} min") })
+    }
     if (s.pomo == RunState.IDLE) {
         Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {

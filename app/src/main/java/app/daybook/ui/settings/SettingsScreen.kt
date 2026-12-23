@@ -453,6 +453,23 @@ private fun Reminders(c: AppContainer, s: Settings) {
     SwitchRow("Vibration", s.alarmVibrate) { scope.launch { c.settings.setAlarmVibrate(it) } }
     Spacer(Modifier.height(8.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Heading("Focus timer")
+    SwitchRow("Ring and show a card when time is up", s.focusAlarm) { scope.launch { c.settings.setFocusAlarm(it) } }
+    Text(
+        if (s.focusAlarm) "Rings like an alarm (your reminder sound, at alarm volume) until you answer, for up to 2 minutes."
+        else "Just a notification, with the phone's notification sound.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    SwitchRow("Start the break by itself", s.focusAutoNext) { scope.launch { c.settings.setFocusAutoNext(it) } }
+    Text(
+        if (s.focusAutoNext) "The break starts as soon as the focus ends."
+        else "When the focus ends, the timer waits until you tap Start break.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     ReminderDefaultsSection(c, s)
     Spacer(Modifier.height(8.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

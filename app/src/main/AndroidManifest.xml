@@ -146,6 +146,16 @@
         <receiver android:name=".reminders.AlarmReceiver" android:exported="false" />
         <receiver android:name=".reminders.ReminderActionReceiver" android:exported="false" />
         <receiver android:name=".focus.FocusReceiver" android:exported="false" />
+
+        <activity
+            android:name=".focus.FocusAlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.Daybook.Popup"
+            android:taskAffinity="app.daybook.focus" />
         <receiver android:name=".reminders.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

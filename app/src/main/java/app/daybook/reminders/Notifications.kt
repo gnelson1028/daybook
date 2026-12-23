@@ -31,6 +31,8 @@ object Channels {
     /** Quiet copy of a reminder that sits in the shade while the reminder card is (or was) on screen. */
     const val WAITING = "reminders_waiting"
     const val FOCUS_DONE = "focus_done"
+    /** Focus card alert: pops up (and opens the card over the lock screen) but is silent; [app.daybook.focus.FocusRinger] rings. */
+    const val FOCUS_ALARM = "focus_alarm"
 
     /** Pops up on screen but stays silent itself: Daybook plays the chosen sound once ([ReminderAlert]). */
     const val REMINDER = "reminders_2"
@@ -55,6 +57,11 @@ object Channels {
             setShowBadge(false)
         }
         channels += NotificationChannel(FOCUS_DONE, "Focus finished", NotificationManager.IMPORTANCE_HIGH)
+        channels += NotificationChannel(FOCUS_ALARM, "Focus finished · alarm", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        }
         nm.createNotificationChannels(channels)
     }
 
@@ -232,11 +239,11 @@ class ReminderNotifier(private val context: Context) {
 }
 
 /**
- * Opens the reminder card over whatever app is in use. Since Android 15, "Display over other apps"
+ * Opens the reminder card (or the focus card) over whatever app is in use. Since Android 15, "Display over other apps"
  * only allows starting a screen from the background while one of the app's overlay windows is
  * visible, so a 1-pixel invisible window is shown for a moment around the launch.
  */
-private object OverApps {
+internal object OverApps {
     private val main = Handler(Looper.getMainLooper())
 
     fun start(context: Context, intent: Intent) = main.post {

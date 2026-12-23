@@ -46,6 +46,10 @@ data class Settings(
     val geminiModel: String = DEFAULT_GEMINI_MODEL,
     val pomoFocusMin: Int = 25,
     val pomoBreakMin: Int = 5,
+    /** When a focus or break ends: ring and show the focus card (true), or just a notification. */
+    val focusAlarm: Boolean = true,
+    /** Start the break (or next focus) by itself, instead of waiting for a tap. */
+    val focusAutoNext: Boolean = false,
     val lastCalendarView: Int = 1,
     val googleSync: Boolean = false,
     val googleAccount: String? = null,
@@ -82,6 +86,8 @@ class SettingsStore(private val context: Context) {
         val geminiModel = stringPreferencesKey("gemini_model")
         val pomoFocus = intPreferencesKey("pomo_focus")
         val pomoBreak = intPreferencesKey("pomo_break")
+        val focusAlarm = booleanPreferencesKey("focus_alarm")
+        val focusAutoNext = booleanPreferencesKey("focus_auto_next")
         val calView = intPreferencesKey("cal_view")
         val gSync = booleanPreferencesKey("g_sync")
         val gAccount = stringPreferencesKey("g_account")
@@ -115,6 +121,8 @@ class SettingsStore(private val context: Context) {
         geminiModel = this[K.geminiModel]?.takeIf { it.isNotBlank() } ?: Settings.DEFAULT_GEMINI_MODEL,
         pomoFocusMin = this[K.pomoFocus] ?: 25,
         pomoBreakMin = this[K.pomoBreak] ?: 5,
+        focusAlarm = this[K.focusAlarm] ?: true,
+        focusAutoNext = this[K.focusAutoNext] ?: false,
         lastCalendarView = this[K.calView] ?: 1,
         googleSync = this[K.gSync] ?: false,
         googleAccount = this[K.gAccount],
@@ -143,6 +151,8 @@ class SettingsStore(private val context: Context) {
         it[K.pomoFocus] = focus.coerceIn(1, 180)
         it[K.pomoBreak] = brk.coerceIn(1, 60)
     }
+    suspend fun setFocusAlarm(v: Boolean) = context.dataStore.edit { it[K.focusAlarm] = v }
+    suspend fun setFocusAutoNext(v: Boolean) = context.dataStore.edit { it[K.focusAutoNext] = v }
     suspend fun setLastCalendarView(v: Int) = context.dataStore.edit { it[K.calView] = v }
     suspend fun setGoogleSync(v: Boolean) = context.dataStore.edit { it[K.gSync] = v }
     suspend fun setGoogleAccount(v: String?) = context.dataStore.edit {
